@@ -226,18 +226,22 @@ html,body{margin:0;min-height:100%;background:var(--cc-page-bg);color:var(--cc-i
 .cc-panel .log-storage-summary em{padding-left:10px!important;border-left:1px solid var(--cc-line)!important;color:var(--cc-primary-strong)!important;font-style:normal!important;white-space:nowrap!important}
 .cc-panel .log-table{width:100%!important;table-layout:fixed!important}
 .cc-panel .log-table th,.cc-panel .log-table td{min-width:0!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}
-.cc-panel .decision-log-table{min-width:1678px!important}
+.cc-panel .decision-log-table{min-width:1878px!important}
 .cc-panel .decision-log-table th:nth-child(1){width:200px!important}
 .cc-panel .decision-log-table th:nth-child(2){width:110px!important}
 .cc-panel .decision-log-table th:nth-child(3){width:145px!important}
 .cc-panel .decision-log-table th:nth-child(4){width:280px!important}
 .cc-panel .decision-log-table th:nth-child(5){width:84px!important}
-.cc-panel .decision-log-table th:nth-child(6),.cc-panel .decision-log-table th:nth-child(7),.cc-panel .decision-log-table th:nth-child(8){width:92px!important}
-.cc-panel .decision-log-table th:nth-child(9){width:105px!important}
-.cc-panel .decision-log-table th:nth-child(10){width:68px!important}
-.cc-panel .decision-log-table th:nth-child(11){width:115px!important}
-.cc-panel .decision-log-table th:nth-child(12){width:210px!important}
-.cc-panel .decision-log-table th:nth-child(13){width:85px!important}
+.cc-panel .decision-log-table th:nth-child(6){width:200px!important}
+.cc-panel .decision-log-table th:nth-child(7),.cc-panel .decision-log-table th:nth-child(8),.cc-panel .decision-log-table th:nth-child(9){width:92px!important}
+.cc-panel .decision-log-table th:nth-child(10){width:105px!important}
+.cc-panel .decision-log-table th:nth-child(11){width:68px!important}
+.cc-panel .decision-log-table th:nth-child(12){width:115px!important}
+.cc-panel .decision-log-table th:nth-child(13){width:210px!important}
+.cc-panel .decision-log-table th:nth-child(14){width:85px!important}
+/* Request IP stays readable in both host tables and the top-layer Key dialog. */
+.cc-panel .log-ip-cell>span,#key-log-dialog .log-ip-cell>span{display:block!important;color:var(--cc-ink)!important;font-size:12px!important;white-space:normal!important;overflow-wrap:anywhere!important}
+.cc-panel .log-ip-cell>small,#key-log-dialog .log-ip-cell>small{display:block!important;margin-top:4px!important;overflow:hidden!important;color:var(--cc-muted)!important;font-size:11px!important;text-overflow:ellipsis!important;white-space:nowrap!important}
 .cc-panel .operation-log-table{min-width:1280px!important}
 .cc-panel .operation-log-table th:nth-child(1){width:200px!important}
 .cc-panel .operation-log-table th:nth-child(2){width:90px!important}
@@ -395,23 +399,26 @@ html,body{margin:0;min-height:100%;background:var(--cc-page-bg);color:var(--cc-i
 #key-log-dialog .key-log-search-control{position:relative!important;isolation:isolate!important;display:block!important;min-width:0!important;height:36px!important;margin:0!important;padding:0!important}
 #key-log-dialog .key-log-search-control>.cc-icon{position:absolute!important;top:50%!important;left:11px!important;z-index:1!important;width:16px!important;height:16px!important;margin:0!important;color:var(--cc-muted)!important;transform:translateY(-50%)!important;pointer-events:none!important}
 #key-log-dialog .key-log-search-control>input{padding:0 38px 0 36px!important;-webkit-appearance:none!important;appearance:none!important}
+/* Keep the plugin's clear control; search inputs otherwise add a second native X. */
+#key-log-dialog #key-log-search::-webkit-search-cancel-button{display:none!important;-webkit-appearance:none!important;appearance:none!important}
 #key-log-dialog .key-log-search-control>.search-clear{position:absolute!important;top:50%!important;right:7px!important;z-index:2!important;display:grid!important;place-items:center!important;width:24px!important;height:24px!important;margin:0!important;padding:0!important;border:0!important;border-radius:7px!important;background:transparent!important;color:var(--cc-muted)!important;cursor:pointer!important;transform:translateY(-50%)!important}
 #key-log-dialog .key-log-search-control>.search-clear[hidden]{display:none!important}
 #key-log-dialog .key-log-search-control>.search-clear:hover,#key-log-dialog .key-log-search-control>.search-clear:focus-visible{background:var(--cc-primary-soft)!important;color:var(--cc-primary-strong)!important;outline:none!important}
 #key-log-dialog .key-log-search-control>.search-clear>.cc-icon{display:block!important;width:14px!important;height:14px!important;margin:0!important;pointer-events:none!important}
 #key-log-dialog .key-log-filters>button.primary{border-color:var(--cc-primary)!important;background:var(--cc-primary)!important;color:#fff!important}
 #key-log-dialog .key-log-table-wrap{min-width:0!important;min-height:0!important;margin:0!important;overflow:auto!important;overscroll-behavior:contain!important;scrollbar-gutter:stable!important}
-#key-log-dialog .key-log-table{min-width:1120px!important;table-layout:fixed!important}
+#key-log-dialog .key-log-table{min-width:1320px!important;table-layout:fixed!important}
 #key-log-dialog .key-log-table thead th{position:sticky!important;top:0!important;z-index:3!important;background:color-mix(in srgb,var(--cc-card) 94%,var(--cc-primary-soft))!important;box-shadow:0 1px 0 var(--cc-line)!important}
 #key-log-dialog .key-log-table thead th.log-action-column{z-index:4!important}
 #key-log-dialog .key-log-table th:nth-child(1){width:190px!important}
 #key-log-dialog .key-log-table th:nth-child(2){width:150px!important}
 #key-log-dialog .key-log-table th:nth-child(3){width:300px!important}
 #key-log-dialog .key-log-table th:nth-child(4){width:90px!important}
-#key-log-dialog .key-log-table th:nth-child(5){width:180px!important}
-#key-log-dialog .key-log-table th:nth-child(6){width:100px!important}
-#key-log-dialog .key-log-table th:nth-child(7){width:70px!important}
-#key-log-dialog .key-log-table th:nth-child(8){width:80px!important}
+#key-log-dialog .key-log-table th:nth-child(5){width:200px!important}
+#key-log-dialog .key-log-table th:nth-child(6){width:180px!important}
+#key-log-dialog .key-log-table th:nth-child(7){width:100px!important}
+#key-log-dialog .key-log-table th:nth-child(8){width:70px!important}
+#key-log-dialog .key-log-table th:nth-child(9){width:80px!important}
 #key-log-dialog .key-log-table th,#key-log-dialog .key-log-table td{min-width:0!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}
 #key-log-dialog .key-log-table td:first-child{overflow:visible!important;text-overflow:clip!important}
 #key-log-dialog .key-log-table .log-request-preview>span{display:block!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}

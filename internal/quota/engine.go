@@ -75,6 +75,7 @@ type DecisionLog struct {
 	AuthID           string    `json:"auth_id"`
 	Model            string    `json:"model"`
 	RequestContent   string    `json:"request_content,omitempty"`
+	ClientIP         string    `json:"client_ip,omitempty"`
 	MatchedTerm      string    `json:"matched_term,omitempty"`
 	MatchedCategory  string    `json:"matched_category,omitempty"`
 	RequestedAt      time.Time `json:"requested_at"`
@@ -220,6 +221,7 @@ type pendingRequest struct {
 	AuthID       string
 	Model        string
 	Content      string
+	ClientIP     string
 	RequestedAt  time.Time
 	Managed      bool // true only when the plugin enforced budget and selected the CPA auth
 	Rate         ModelRate
@@ -271,7 +273,8 @@ type Engine struct {
 	cyclesMu sync.RWMutex
 	cycles   map[string]budgetCycleState
 
-	store *Store
+	store       *Store
+	ipLocations *ipLocationResolver
 
 	pendingMu       sync.Mutex
 	pendingRequests []pendingRequest
@@ -391,6 +394,7 @@ func Open(cfg RuntimeConfig) (*Engine, error) {
 		states:                 engineStates{keys: make(map[string]*keyMeterState), spend: make(map[string]*keyMeterState)},
 		cycles:                 cycles,
 		store:                  store,
+		ipLocations:            newIPLocationResolver(),
 		pendingRequests:        append(make([]pendingRequest, 0, len(pendingRequests)+128), pendingRequests...),
 		capturedRequestContent: make(map[string]capturedRequestContent),
 		contentFilterSettings:  filter,
@@ -567,6 +571,9 @@ func (engine *Engine) admit(rawAPIKey, model, captureID, clientIP string, now ti
 		return bypass()
 	}
 	captured := engine.claimCapturedRequestContent(captureID, keyID, now)
+	// Preserve the ingress address even when the whitelist is disabled. CPA's
+	// terminal usage callback does not carry this request header.
+	clientIP = normalizeClientIP(clientIP)
 	model = strings.TrimSpace(model)
 	if captured.Model != "" {
 		// The before-auth interceptor retains CPA's client-requested model before
@@ -575,45 +582,45 @@ func (engine *Engine) admit(rawAPIKey, model, captureID, clientIP string, now ti
 		model = captured.Model
 	}
 	if policy.Disabled {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "key_disabled", "This API key is disabled", httpStatusForbidden, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "key_disabled", "This API key is disabled", httpStatusForbidden, ContentFilterMatch{})
 	}
 	if !policy.AllowsIP(clientIP) {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "ip_not_allowed", "This API key is not allowed from this IP address", httpStatusForbidden, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "ip_not_allowed", "This API key is not allowed from this IP address", httpStatusForbidden, ContentFilterMatch{})
 	}
 	if captured.Match.Matched {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "content_forbidden", "The request matched a content-blocking expression", httpStatusForbidden, captured.Match)
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "content_forbidden", "The request matched a content-blocking expression", httpStatusForbidden, captured.Match)
 	}
 	if !policy.AllowsAt(now) {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "access_schedule_closed", "This API key is outside its configured access schedule", httpStatusForbidden, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "access_schedule_closed", "This API key is outside its configured access schedule", httpStatusForbidden, ContentFilterMatch{})
 	}
 	if !modelAllowed(policy, model) {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "model_not_allowed", "This API key is not allowed to use the requested model", httpStatusForbidden, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "model_not_allowed", "This API key is not allowed to use the requested model", httpStatusForbidden, ContentFilterMatch{})
 	}
 	rate, configured := engine.modelRate(model)
 	if !configured {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "model_rate_not_configured", "This model has no configured dollar rate", httpStatusServiceUnavailable, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "model_rate_not_configured", "This model has no configured dollar rate", httpStatusServiceUnavailable, ContentFilterMatch{})
 	}
 	if policy.Enabled && modelRateHasCost(rate) {
 		if coolingUntil := engine.dollarBudgetCoolingUntil(policy, now); coolingUntil != nil {
-			result := engine.blockAdmission(keyID, "", model, captured.Content, now, "key_dollar_budget_exhausted", "This API key has reached a configured fixed-cycle dollar budget", httpStatusTooManyRequests, ContentFilterMatch{})
+			result := engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "key_dollar_budget_exhausted", "This API key has reached a configured fixed-cycle dollar budget", httpStatusTooManyRequests, ContentFilterMatch{})
 			result.RetryAt = coolingUntil
 			return result
 		}
 	}
 	if engine.persistenceDegraded.Load() {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "quota_persistence_unavailable", "quota accounting storage is temporarily unavailable", httpStatusServiceUnavailable, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "quota_persistence_unavailable", "quota accounting storage is temporarily unavailable", httpStatusServiceUnavailable, ContentFilterMatch{})
 	}
 	if !policy.Enabled {
 		// A Track-only Key stays in the metering pipeline. This mode skips only
 		// dollar-budget rejection and leaves CPA's normal routing untouched.
-		marker := pendingRequest{KeyID: keyID, Model: model, Content: captured.Content, RequestedAt: now.UTC(), Rate: rate}
+		marker := pendingRequest{KeyID: keyID, Model: model, Content: captured.Content, ClientIP: clientIP, RequestedAt: now.UTC(), Rate: rate}
 		if !engine.addPendingRequest(marker) {
-			return engine.blockAdmission(keyID, "", model, captured.Content, now, "quota_persistence_unavailable", "too many requests are awaiting terminal usage", httpStatusServiceUnavailable, ContentFilterMatch{})
+			return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "quota_persistence_unavailable", "too many requests are awaiting terminal usage", httpStatusServiceUnavailable, ContentFilterMatch{})
 		}
 		if err := engine.ensureBudgetCycles(keyID, now); err != nil {
 			engine.discardPendingRequest(marker)
 			engine.persistenceFailures.Add(1)
-			return engine.blockAdmission(keyID, "", model, captured.Content, now, "quota_persistence_unavailable", "failed to persist the Key budget cycle", httpStatusServiceUnavailable, ContentFilterMatch{})
+			return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "quota_persistence_unavailable", "failed to persist the Key budget cycle", httpStatusServiceUnavailable, ContentFilterMatch{})
 		}
 		return Admission{Bypass: true, KeyID: keyID}
 	}
@@ -622,32 +629,32 @@ func (engine *Engine) admit(rawAPIKey, model, captureID, clientIP string, now ti
 		candidates = candidateSets[0]
 	}
 	if candidates == nil {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, "quota_scheduler_candidates_required", "CPA did not provide scheduler candidates", httpStatusServiceUnavailable, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, "quota_scheduler_candidates_required", "CPA did not provide scheduler candidates", httpStatusServiceUnavailable, ContentFilterMatch{})
 	}
 	authIDs, reason := engine.selectCPACandidates(candidates)
 	if len(authIDs) == 0 {
-		return engine.blockAdmission(keyID, "", model, captured.Content, now, reason, "CPA did not provide an eligible scheduler account candidate", httpStatusServiceUnavailable, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, "", model, captured.Content, clientIP, now, reason, "CPA did not provide an eligible scheduler account candidate", httpStatusServiceUnavailable, ContentFilterMatch{})
 	}
 	marker := pendingRequest{
-		KeyID: keyID, AuthID: authIDs[0], Model: model, Content: captured.Content,
+		KeyID: keyID, AuthID: authIDs[0], Model: model, Content: captured.Content, ClientIP: clientIP,
 		RequestedAt: now.UTC(), Managed: true, Rate: rate,
 	}
 	if !engine.addPendingRequest(marker) {
-		return engine.blockAdmission(keyID, marker.AuthID, model, captured.Content, now, "quota_persistence_unavailable", "too many requests are awaiting terminal usage", httpStatusServiceUnavailable, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, marker.AuthID, model, captured.Content, clientIP, now, "quota_persistence_unavailable", "too many requests are awaiting terminal usage", httpStatusServiceUnavailable, ContentFilterMatch{})
 	}
 	if err := engine.ensureBudgetCycles(keyID, now); err != nil {
 		engine.discardPendingRequest(marker)
 		engine.persistenceFailures.Add(1)
-		return engine.blockAdmission(keyID, marker.AuthID, model, captured.Content, now, "quota_persistence_unavailable", "failed to persist the Key budget cycle", httpStatusServiceUnavailable, ContentFilterMatch{})
+		return engine.blockAdmission(keyID, marker.AuthID, model, captured.Content, clientIP, now, "quota_persistence_unavailable", "failed to persist the Key budget cycle", httpStatusServiceUnavailable, ContentFilterMatch{})
 	}
 	return Admission{Allowed: true, KeyID: keyID, AuthID: marker.AuthID}
 }
 
-func (engine *Engine) blockAdmission(keyID, authID, model, content string, now time.Time, code, message string, status int, match ContentFilterMatch) Admission {
+func (engine *Engine) blockAdmission(keyID, authID, model, content, clientIP string, now time.Time, code, message string, status int, match ContentFilterMatch) Admission {
 	result := deny(code, message)
 	result.KeyID = keyID
 	engine.enqueueDecision(DecisionLog{
-		KeyID: keyID, AuthID: authID, Model: model, RequestContent: content,
+		KeyID: keyID, AuthID: authID, Model: model, RequestContent: content, ClientIP: clientIP,
 		MatchedTerm: match.Term, MatchedCategory: match.Category, RequestedAt: now.UTC(),
 		Decision: "blocked", StatusCode: status, Reason: code,
 	})
@@ -878,7 +885,7 @@ func (engine *Engine) RecordUsage(record CompletedUsage) {
 		status = 0
 	}
 	engine.enqueueDecision(DecisionLog{
-		KeyID: keyID, AuthID: authID, Model: model, RequestContent: marker.Content,
+		KeyID: keyID, AuthID: authID, Model: model, RequestContent: marker.Content, ClientIP: marker.ClientIP,
 		RequestedAt: requestedAt, Decision: decision, StatusCode: status, Reason: reason, Units: units,
 		InputTokens: normalizedTokens.Input, CachedTokens: normalizedTokens.Cached, OutputTokens: normalizedTokens.Output,
 		InputCostMicros: cost.Input, CachedCostMicros: cost.Cached, OutputCostMicros: cost.Output, CostMicros: cost.Total,
@@ -934,7 +941,7 @@ func (engine *Engine) recordUnenforcedUsage(marker pendingRequest, authID string
 		status = 0
 	}
 	engine.enqueueDecision(DecisionLog{
-		KeyID: keyID, AuthID: authID, Model: model, RequestContent: content,
+		KeyID: keyID, AuthID: authID, Model: model, RequestContent: content, ClientIP: marker.ClientIP,
 		RequestedAt: requestedAt, Decision: decision, StatusCode: status, Reason: reason, Units: units,
 		InputTokens: normalizedTokens.Input, CachedTokens: normalizedTokens.Cached, OutputTokens: normalizedTokens.Output,
 		InputCostMicros: cost.Input, CachedCostMicros: cost.Cached, OutputCostMicros: cost.Output, CostMicros: cost.Total,

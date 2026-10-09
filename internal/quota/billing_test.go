@@ -702,7 +702,7 @@ func TestPendingCallbackCheckpointSurvivesPluginReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestedAt := time.Now().UTC().Truncate(time.Second)
-	admission := engine.Admit("managed-key", "gpt-5", requestedAt, []SchedulerCandidate{{AuthID: "account-a"}})
+	admission := engine.AdmitCapturedFromIP("managed-key", "gpt-5", "", "2001:4860:4860::8888", requestedAt, []SchedulerCandidate{{AuthID: "account-a"}})
 	if !admission.Allowed {
 		t.Fatalf("Admit() = %+v", admission)
 	}
@@ -731,5 +731,9 @@ func TestPendingCallbackCheckpointSurvivesPluginReload(t *testing.T) {
 	spend := reopened.dollarSpendSnapshot(reopened.Policies()[0], requestedAt.Add(time.Second)).FiveHour
 	if spend.SpentUSD != 1 || spend.RefreshAt == nil || !spend.RefreshAt.Equal(wantCycleStart.Add(fiveHourWindow)) {
 		t.Fatalf("reloaded request-time rate spend = %+v, want $1 and original fixed-cycle boundary", spend)
+	}
+	logs, err := reopened.DecisionLogs("managed", 10)
+	if err != nil || len(logs) != 1 || logs[0].ClientIP != "2001:4860:4860::8888" {
+		t.Fatalf("reloaded request IP = %+v, err=%v", logs, err)
 	}
 }

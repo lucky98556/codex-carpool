@@ -73,6 +73,8 @@ plugins:
 - **独立 IP 白名单**：每个已添加 Key 可单独启停，支持 IPv4、IPv6 地址及 CIDR 网段，多个地址用英文分号分隔；与是否启用额度限制无关。关闭时保留名单，开启后来源 IP 缺失或不匹配均拒绝并记入请求日志。反向代理须可信地覆盖 `X-Real-IP`，例如 Nginx 使用 `proxy_set_header X-Real-IP $remote_addr;`。
 - **内容正则拦截、访问时段、用量分析**：内容拦截默认开启，使用内置及自定义 RE2 正则；每个 Key 可设置允许访问时段，趋势支持按小时、日、月、年查询。这些能力只作用于已添加 Key。
 - **排行榜与日志诊断**：跨 Key 的模型日排行显示 Token、已核价 USD 与请求数；单 Key 请求日志支持时间范围、关键词筛选和分页。使用日志、内容拦截日志、运行日志分别可查，面板显示数据库与各类日志占用；超过 30 天的日志自动清理，有实际清理时写入运行日志。
+- **请求 IP 与归属**：使用日志、单 Key 日志和日志详情显示请求来源 IP，关键词筛选也支持 IP。打开日志时通过 [IPQuery](https://ipquery.io/) 免费 HTTPS 接口按需查询公网 IP 的国家、地区、城市与运营商；成功结果在插件运行期间缓存 7 天，同 IP 并发查询合并、不同日志页面共用缓存，失败短暂缓存，限流后暂停查询。归属查询不会影响请求处理、计费或 IP 记录，内网地址不对外查询。
+- **手动日志查询**：日志与诊断中的三类关键词搜索均需点击“查询”后生效；输入、回车及清空搜索框不会立即查询，翻页与自动刷新沿用上次已提交的关键词。单 Key 日志弹窗保留回车查询和清除筛选。
 - **CPA 样式隔离**：面板控件、搜索框、弹窗、表格和固定操作列均在插件作用域内适配明暗主题。
 
 ## 内容拦截范围
@@ -115,6 +117,7 @@ flowchart LR
 
 - 原始 CPA API Key 不持久化，只保存 HMAC 指纹和最后四位展示信息。
 - 只记录最新的用户请求文本摘要；图片生成读取 JSON `prompt`，图片编辑读取 multipart `prompt`，不会保存图片二进制、Base64、系统提示、工具内容或模型响应正文。
+- 来源 IP 使用可信 Nginx 覆盖的 `X-Real-IP`，关闭 IP 白名单也会记录；未读取到地址及升级前的旧日志显示为空，不猜测或回填。归属查询只向 IPQuery 发送公网 IP，不发送 Key 或请求内容；该服务无需密钥，官网声明无限免费、允许商用，但仍可能触发防滥用限流。收到 429 时优先遵守 `Retry-After`，缺失时暂停查询 10 分钟；归属信息仅供参考。
 - 外部 Key 的回调在识别为非受管后直接忽略，不写入受管 Key 的用量、美元账本或统计。
 - 数据只写入插件自己的 SQLite 目录：`/CLIProxyAPI/plugins/codex-carpool/data/codex-carpool.db`。
 - 当前美元计费数据库会为同系列已有安装增量补齐新增字段；不承诺把早期不同结构的计量库自动转换为美元账本。升级前请备份数据库，首次安装则由插件创建空库。
@@ -159,17 +162,17 @@ cd codex-carpool
 
 ```bash
 chmod +x build-linux.sh
-VERSION=0.8.3 ./build-linux.sh
+VERSION=0.8.4 ./build-linux.sh
 ```
 
-`0.8.3` 仅为截图对应的版本示例，实际构建时请替换为要发布的版本号。脚本会依次执行依赖校验、单元测试、竞态测试、`go vet`，然后生成共享库和 ZIP 包。
+`0.8.4` 为当前发布版本示例，实际构建时请替换为要发布的版本号。脚本会依次执行依赖校验、单元测试、竞态测试、`go vet`，然后生成共享库和 ZIP 包。
 
 ## 安装
 
 以下以 CPA 运行环境中的 `/CLIProxyAPI/plugins` 为例；若通过 1Panel / Docker 部署，请确保宿主机插件目录正确挂载到该路径，且数据目录持久化。安装新版本前先备份数据库，并避免同时保留多个同名插件共享库。
 
 ```bash
-VERSION=0.8.3
+VERSION=0.8.4
 install -D -m 0755 \
   "dist/codex-carpool_${VERSION}.so" \
   "/CLIProxyAPI/plugins/linux/amd64/codex-carpool_${VERSION}.so"
@@ -213,6 +216,7 @@ plugins:
 | GET | `/v0/management/codex-carpool/analysis?key_id=...` | 单 Key 实际 Token 分析 |
 | GET | `/v0/management/codex-carpool/model-ranking` | 跨 Key 模型日排行 |
 | GET / DELETE | `/v0/management/codex-carpool/logs?key_id=...` | 使用日志查询与清理 |
+| GET | `/v0/management/codex-carpool/ip-locations?ip=...` | 当前日志页的 IP 归属查询，可重复传入 `ip` |
 | GET | `/v0/management/codex-carpool/log-storage` | 数据库与三类日志占用 |
 | GET / DELETE | `/v0/management/codex-carpool/operation-logs` | 插件运行日志查询与清理 |
 | GET / PUT | `/v0/management/codex-carpool/content-filter` | 内容正则设置 |

@@ -244,6 +244,7 @@ CREATE TABLE IF NOT EXISTS pending_request_markers (
   auth_id TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
   request_content TEXT NOT NULL DEFAULT '',
+  client_ip TEXT NOT NULL DEFAULT '',
   requested_at INTEGER NOT NULL,
   managed INTEGER NOT NULL DEFAULT 1,
   rate_input_micros INTEGER NOT NULL DEFAULT 0,
@@ -259,6 +260,7 @@ CREATE TABLE IF NOT EXISTS request_logs (
   auth_id TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
   request_content TEXT NOT NULL DEFAULT '',
+  client_ip TEXT NOT NULL DEFAULT '',
   matched_term TEXT NOT NULL DEFAULT '',
   matched_category TEXT NOT NULL DEFAULT '',
   requested_at INTEGER NOT NULL,
@@ -327,6 +329,8 @@ CREATE INDEX IF NOT EXISTS idx_filter_normalized ON content_filter_terms(normali
 		{"key_policies", "ip_whitelist_enabled", "INTEGER NOT NULL DEFAULT 0"},
 		{"model_rates", "profile_json", "TEXT NOT NULL DEFAULT ''"},
 		{"pending_request_markers", "rate_profile_json", "TEXT NOT NULL DEFAULT ''"},
+		{"pending_request_markers", "client_ip", "TEXT NOT NULL DEFAULT ''"},
+		{"request_logs", "client_ip", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureSQLiteColumn(store.db, column.table, column.name, column.definition); err != nil {
 			return err

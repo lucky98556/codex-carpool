@@ -5,6 +5,15 @@ import (
 	"strings"
 )
 
+// normalizeClientIP stores only a canonical address, not arbitrary header text.
+func normalizeClientIP(raw string) string {
+	address, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil || address.Zone() != "" {
+		return ""
+	}
+	return address.Unmap().String()
+}
+
 // AllowsIP uses the client address supplied by the trusted ingress, never a
 // client-controlled forwarding chain. Missing or malformed IPs fail closed.
 func (policy KeyPolicy) AllowsIP(raw string) bool {

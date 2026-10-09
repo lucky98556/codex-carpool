@@ -551,6 +551,7 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 				{Method: http.MethodGet, Path: "/" + pluginName + "/analysis", Description: "Returns daily, monthly, or yearly completed-token analysis for one Key and a selected date range."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/model-ranking", Description: "Returns the all-Key daily model Token and dollar usage ranking."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/logs", Description: "Filters and pages compact per-Key routing and usage decision logs."},
+				{Method: http.MethodGet, Path: "/" + pluginName + "/ip-locations", Description: "Returns cached IP geolocation for the visible request log page."},
 				{Method: http.MethodDelete, Path: "/" + pluginName + "/logs", Description: "Clears routing and usage decision logs for one Key without changing its quota."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/log-storage", Description: "Returns the SQLite footprint and per-log logical storage usage."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/operation-logs", Description: "Lists plugin runtime and error logs."},
@@ -874,6 +875,12 @@ func handleManagement(raw []byte) ([]byte, error) {
 			return fail(http.StatusBadRequest, err)
 		}
 		return managementJSON(http.StatusOK, logs)
+	case path == apiPrefix+"/ip-locations" && method == http.MethodGet:
+		locations, err := engine.IPLocations(request.Query["ip"])
+		if err != nil {
+			return fail(http.StatusBadRequest, err)
+		}
+		return managementJSON(http.StatusOK, map[string]any{"locations": locations})
 	case path == apiPrefix+"/logs" && method == http.MethodDelete:
 		keyID := strings.TrimSpace(request.Query.Get("key_id"))
 		if err := engine.ClearDecisionLogs(keyID); err != nil {

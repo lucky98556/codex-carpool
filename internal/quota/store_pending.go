@@ -19,8 +19,8 @@ func (store *Store) ReplacePendingRequests(markers []pendingRequest) error {
 	if _, err := tx.Exec(`DELETE FROM pending_request_markers`); err != nil {
 		return err
 	}
-	statement, err := tx.Prepare(`INSERT INTO pending_request_markers(key_id,auth_id,model,request_content,requested_at,managed,
-rate_input_micros,rate_cached_micros,rate_output_micros,rate_profile_json) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+	statement, err := tx.Prepare(`INSERT INTO pending_request_markers(key_id,auth_id,model,request_content,client_ip,requested_at,managed,
+rate_input_micros,rate_cached_micros,rate_output_micros,rate_profile_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -33,7 +33,7 @@ rate_input_micros,rate_cached_micros,rate_output_micros,rate_profile_json) VALUE
 		if err != nil {
 			return fmt.Errorf("encode pending request rate: %w", err)
 		}
-		if _, err := statement.Exec(marker.KeyID, marker.AuthID, marker.Model, marker.Content, marker.RequestedAt.UTC().UnixMilli(),
+		if _, err := statement.Exec(marker.KeyID, marker.AuthID, marker.Model, marker.Content, marker.ClientIP, marker.RequestedAt.UTC().UnixMilli(),
 			boolToInt(marker.Managed), marker.Rate.inputMicrosPerMillion, marker.Rate.cacheReadMicrosPerMillion, marker.Rate.outputMicrosPerMillion, string(profile)); err != nil {
 			return fmt.Errorf("checkpoint pending request: %w", err)
 		}
@@ -48,7 +48,7 @@ func (store *Store) LoadPendingRequests(now time.Time) ([]pendingRequest, error)
 	if _, err := store.db.Exec(`DELETE FROM pending_request_markers WHERE requested_at < ?`, cutoff); err != nil {
 		return nil, err
 	}
-	rows, err := store.db.Query(`SELECT key_id,auth_id,model,request_content,requested_at,managed,rate_input_micros,rate_cached_micros,rate_output_micros,rate_profile_json
+	rows, err := store.db.Query(`SELECT key_id,auth_id,model,request_content,client_ip,requested_at,managed,rate_input_micros,rate_cached_micros,rate_output_micros,rate_profile_json
 FROM pending_request_markers ORDER BY requested_at`)
 	if err != nil {
 		return nil, err
@@ -61,7 +61,7 @@ FROM pending_request_markers ORDER BY requested_at`)
 		var managed int
 		var input, cached, output int64
 		var profile string
-		if err := rows.Scan(&marker.KeyID, &marker.AuthID, &marker.Model, &marker.Content, &requestedAt, &managed, &input, &cached, &output, &profile); err != nil {
+		if err := rows.Scan(&marker.KeyID, &marker.AuthID, &marker.Model, &marker.Content, &marker.ClientIP, &requestedAt, &managed, &input, &cached, &output, &profile); err != nil {
 			return nil, err
 		}
 		marker.RequestedAt = time.UnixMilli(requestedAt).UTC()

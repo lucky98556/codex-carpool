@@ -233,6 +233,7 @@ func TestManagementRegistrationUsesUsageManagementMenuName(t *testing.T) {
 		http.MethodPut + " /codex-carpool/rate-sync":         false,
 	}
 	expectedRoutes[http.MethodPut+" /codex-carpool/keys/ip-whitelist"] = false
+	expectedRoutes[http.MethodGet+" /codex-carpool/ip-locations"] = false
 	for _, route := range registration.Routes {
 		key := route.Method + " " + route.Path
 		if _, ok := expectedRoutes[key]; ok {

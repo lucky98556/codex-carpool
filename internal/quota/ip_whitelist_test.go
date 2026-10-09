@@ -53,7 +53,7 @@ func TestTrackOnlyIPWhitelistRejectsAndLogsButUnmanagedKeyBypasses(t *testing.T)
 	}
 	logs, err := engine.DecisionLogs("managed", 10)
 	if err != nil || len(logs) != 1 || logs[0].Decision != "blocked" || logs[0].StatusCode != 403 ||
-		logs[0].Reason != "ip_not_allowed" || logs[0].RequestContent != "IP audit" {
+		logs[0].Reason != "ip_not_allowed" || logs[0].RequestContent != "IP audit" || logs[0].ClientIP != "198.51.100.9" {
 		t.Fatalf("IP whitelist request log = %+v, err=%v", logs, err)
 	}
 	if admitted := engine.AdmitCapturedFromIP("managed-key", "gpt-5", "", "203.0.113.45", now.Add(time.Second)); !admitted.Bypass || admitted.KeyID != "managed" {

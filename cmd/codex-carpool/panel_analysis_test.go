@@ -281,6 +281,53 @@ func TestPanelUsesProductionStylesAndPreviewSource(t *testing.T) {
 	}
 }
 
+func TestKeyLogSearchKeepsOnlyOneClearControl(t *testing.T) {
+	page := panelHTML()
+	// The search input keeps its semantics, but only the plugin's clear action
+	// is shown. The separate date-and-keyword reset must remain available.
+	for _, marker := range []string{
+		`id="key-log-search" type="search"`,
+		`#key-log-dialog #key-log-search::-webkit-search-cancel-button{display:none!important;-webkit-appearance:none!important;appearance:none!important}`,
+		`id="key-log-filter-clear"`,
+	} {
+		if !strings.Contains(page, marker) {
+			t.Fatalf("Key log search clear control missing %q", marker)
+		}
+	}
+	if count := strings.Count(page, `data-clear-search="key-log-search"`); count != 1 {
+		t.Fatalf("Key log search has %d custom clear controls, want 1", count)
+	}
+}
+
+func TestDiagnosticLogSearchRequiresQueryClick(t *testing.T) {
+	page := panelHTML()
+	// All three diagnostic log views keep drafts out of paging and refresh.
+	// The independent Key log dialog retains its existing Enter/clear actions.
+	for _, marker := range []string{
+		`const logQueries={decision:'',operation:'',forbidden:''}`,
+		`query=logQueries.decision`, `query:logQueries.operation`, `query:logQueries.forbidden`,
+		`if(name!=='key-log')logQueries[name]=value(search.value)`,
+		`if(name==='key-log')search.onkeydown=event=>`,
+		`document.querySelectorAll('button[data-log-tab]').forEach(button=>button.addEventListener('click'`,
+		`data-clear-search="key-log-search" data-clear-query="key-log-query"`,
+	} {
+		if !strings.Contains(page, marker) {
+			t.Fatalf("diagnostic log search lost manual-query behavior: %q", marker)
+		}
+	}
+	for _, name := range []string{"decision", "operation", "forbidden"} {
+		for _, automatic := range []string{
+			`value($('` + name + `-search').value)`,
+			`$('` + name + `-search').oninput`,
+			`data-clear-query="` + name + `-query"`,
+		} {
+			if strings.Contains(page, automatic) {
+				t.Fatalf("diagnostic log search still applies an unsubmitted draft: %q", automatic)
+			}
+		}
+	}
+}
+
 func TestPanelKeepsSearchAndOperationColumnsHostSafe(t *testing.T) {
 	page := panelHTML()
 	for _, marker := range []string{
@@ -327,7 +374,11 @@ func TestPanelKeepsSearchAndOperationColumnsHostSafe(t *testing.T) {
 		`id="key-detail-panel"`, `class="key-analysis-drawer"`, `class="log-action-column"`,
 		`position:sticky!important;right:0`, `aria-live="assertive"`,
 		`.cc-panel .log-tools[hidden],.cc-panel .log-view[hidden]{display:none!important}`,
-		`.cc-panel .decision-log-table{min-width:1678px!important`,
+		`.cc-panel .decision-log-table{min-width:1878px!important`,
+		`.cc-panel .log-ip-cell>span,#key-log-dialog .log-ip-cell>span`,
+		`.cc-panel .log-ip-cell>small,#key-log-dialog .log-ip-cell>small`,
+		`class="log-ip-column">请求 IP`, `id="log-detail-ip"`, `id="log-detail-location"`,
+		`['请求 IP','Client IP']`, `['IP 归属','IP location']`,
 		`.cc-panel .operation-log-table{min-width:1280px!important`,
 		`.cc-panel .forbidden-log-table{min-width:1505px!important`,
 		`.cc-panel .log-table th,.cc-panel .log-table td{min-width:0!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}`,
@@ -344,7 +395,7 @@ func TestPanelKeepsSearchAndOperationColumnsHostSafe(t *testing.T) {
 		`#key-log-dialog>.key-log-form{display:grid!important;grid-template-rows:auto minmax(0,1fr)!important`,
 		`#key-log-dialog .key-log-filters{display:grid!important`,
 		`#key-log-dialog .key-log-table thead th{position:sticky!important;top:0!important`,
-		`#key-log-dialog .key-log-table{min-width:1120px!important;table-layout:fixed!important`,
+		`#key-log-dialog .key-log-table{min-width:1320px!important;table-layout:fixed!important`,
 		`#key-log-dialog>footer{justify-content:space-between!important`,
 		`['Key 请求日志','Key request logs']`,
 		`const range=todayRange(),keys=state.summary.keys||[]`,
@@ -356,9 +407,9 @@ func TestPanelKeepsSearchAndOperationColumnsHostSafe(t *testing.T) {
 		`.cc-panel .log-storage-summary{display:flex!important`,
 		`const wireLogQuery=(name,loader)=>`, `api('/logs',{method:'DELETE'})`,
 		`data-clear-search="search"`,
-		`data-clear-search="decision-search" data-clear-query="decision-query"`,
-		`data-clear-search="operation-search" data-clear-query="operation-query"`,
-		`data-clear-search="forbidden-search" data-clear-query="forbidden-query"`,
+		`data-clear-search="decision-search" hidden`,
+		`data-clear-search="operation-search" hidden`,
+		`data-clear-search="forbidden-search" hidden`,
 		`function wireSearchClears()`,
 		`input.dispatchEvent(new Event('input',{bubbles:true}))`,
 		`['清除搜索','Clear search']`,

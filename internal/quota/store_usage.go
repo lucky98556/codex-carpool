@@ -97,15 +97,15 @@ func insertDecisionLogs(tx *sql.Tx, logs []DecisionLog) error {
 	if len(logs) == 0 {
 		return nil
 	}
-	statement, err := tx.Prepare(`INSERT INTO request_logs(key_id,key_suffix,auth_id,model,request_content,matched_term,matched_category,requested_at,
+	statement, err := tx.Prepare(`INSERT INTO request_logs(key_id,key_suffix,auth_id,model,request_content,client_ip,matched_term,matched_category,requested_at,
 decision,status_code,reason,units,input_tokens,cached_tokens,output_tokens,input_cost_micros,cached_cost_micros,output_cost_micros,cost_micros)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
 	defer statement.Close()
 	for _, log := range logs {
-		if _, err := statement.Exec(log.KeyID, log.KeySuffix, log.AuthID, log.Model, log.RequestContent, log.MatchedTerm, log.MatchedCategory,
+		if _, err := statement.Exec(log.KeyID, log.KeySuffix, log.AuthID, log.Model, log.RequestContent, log.ClientIP, log.MatchedTerm, log.MatchedCategory,
 			log.RequestedAt.UTC().UnixMilli(), log.Decision, log.StatusCode, log.Reason, log.Units, log.InputTokens, log.CachedTokens,
 			log.OutputTokens, log.InputCostMicros, log.CachedCostMicros, log.OutputCostMicros, log.CostMicros); err != nil {
 			return fmt.Errorf("insert request log: %w", err)

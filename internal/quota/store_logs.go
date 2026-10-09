@@ -18,7 +18,7 @@ func (store *Store) LogStorage() (LogStorageSnapshot, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	var snapshot LogStorageSnapshot
-	requestSize := `COALESCE(SUM(length(CAST(key_id AS BLOB))+length(CAST(key_suffix AS BLOB))+length(CAST(auth_id AS BLOB))+length(CAST(model AS BLOB))+length(CAST(request_content AS BLOB))+length(CAST(matched_term AS BLOB))+length(CAST(matched_category AS BLOB))+length(CAST(decision AS BLOB))+length(CAST(reason AS BLOB))+?),0)`
+	requestSize := `COALESCE(SUM(length(CAST(key_id AS BLOB))+length(CAST(key_suffix AS BLOB))+length(CAST(auth_id AS BLOB))+length(CAST(model AS BLOB))+length(CAST(request_content AS BLOB))+length(CAST(client_ip AS BLOB))+length(CAST(matched_term AS BLOB))+length(CAST(matched_category AS BLOB))+length(CAST(decision AS BLOB))+length(CAST(reason AS BLOB))+?),0)`
 	if err := store.db.QueryRow(`SELECT COUNT(*),`+requestSize+` FROM request_logs WHERE reason<>'content_forbidden'`, requestLogFixedBytes).Scan(&snapshot.UsageRows, &snapshot.UsageBytes); err != nil {
 		return LogStorageSnapshot{}, err
 	}
@@ -81,9 +81,9 @@ func (store *Store) ListDecisionLogsPageInRange(keyID, decision, search string, 
 		}
 	}
 	if search != "" {
-		where = append(where, "(l.model LIKE ? OR l.decision LIKE ? OR l.reason LIKE ? OR l.auth_id LIKE ? OR l.request_content LIKE ? OR p.name LIKE ? OR p.key_suffix LIKE ?)")
+		where = append(where, "(l.model LIKE ? OR l.decision LIKE ? OR l.reason LIKE ? OR l.auth_id LIKE ? OR l.request_content LIKE ? OR p.name LIKE ? OR p.key_suffix LIKE ? OR l.client_ip LIKE ?)")
 		pattern := "%" + search + "%"
-		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 	if !from.IsZero() {
 		where = append(where, "l.requested_at>=?")
@@ -102,7 +102,7 @@ func (store *Store) ListDecisionLogsPageInRange(keyID, decision, search string, 
 		return nil, 0, err
 	}
 	queryArgs := append(append([]any(nil), args...), limit, offset)
-	rows, err := store.db.Query(`SELECT l.id,l.key_id,l.key_suffix,l.auth_id,l.model,l.request_content,l.matched_term,l.matched_category,l.requested_at,l.decision,l.status_code,l.reason,
+	rows, err := store.db.Query(`SELECT l.id,l.key_id,l.key_suffix,l.auth_id,l.model,l.request_content,l.client_ip,l.matched_term,l.matched_category,l.requested_at,l.decision,l.status_code,l.reason,
 l.units,l.input_tokens,l.cached_tokens,l.output_tokens,l.input_cost_micros,l.cached_cost_micros,l.output_cost_micros,l.cost_micros`+
 		queryFrom+clause+` ORDER BY l.requested_at DESC,l.id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
@@ -113,7 +113,7 @@ l.units,l.input_tokens,l.cached_tokens,l.output_tokens,l.input_cost_micros,l.cac
 	for rows.Next() {
 		var item DecisionLog
 		var at int64
-		if err := rows.Scan(&item.ID, &item.KeyID, &item.KeySuffix, &item.AuthID, &item.Model, &item.RequestContent, &item.MatchedTerm,
+		if err := rows.Scan(&item.ID, &item.KeyID, &item.KeySuffix, &item.AuthID, &item.Model, &item.RequestContent, &item.ClientIP, &item.MatchedTerm,
 			&item.MatchedCategory, &at, &item.Decision, &item.StatusCode, &item.Reason, &item.Units, &item.InputTokens,
 			&item.CachedTokens, &item.OutputTokens, &item.InputCostMicros, &item.CachedCostMicros, &item.OutputCostMicros, &item.CostMicros); err != nil {
 			return nil, 0, err
