@@ -74,7 +74,7 @@ Search, enable, or disable built-in and custom RE2 expressions; the add-expressi
 - Each added Key has an independent IP allowlist switch, accepting IPv4/IPv6 addresses and CIDR ranges separated by semicolons. It works in both Budget-enforced and Track-only modes; disabling the switch retains its entries. An enabled allowlist rejects missing or nonmatching source IPs and records the rejection. A trusted reverse proxy must overwrite `X-Real-IP`, for example with Nginx `proxy_set_header X-Real-IP $remote_addr;`.
 - Content-regex blocking is enabled by default with built-in and custom RE2 expressions. Optional per-Key access hours and hourly, daily, monthly, and yearly usage trends are available.
 - The all-Key daily model ranking shows Tokens, priced USD, and request counts. Per-Key request logs have time-range and keyword filters and pagination. The panel shows database and separate usage, content-block, and runtime-log sizes; records older than 30 days are automatically pruned, with effective cleanup recorded in the runtime log.
-- Usage logs, per-Key logs, and log details show the client IP, which is also searchable. Opening logs looks up public IP country, region, city, and ISP through the free HTTPS [IPQuery API](https://ipquery.io/). Successful results are cached for 7 days while the plugin runs; concurrent requests for the same IP are coalesced, and log views share the cache. Failures are cached briefly, and rate limits pause lookups. Lookup failures do not affect request processing, billing, or IP recording. Private addresses are never sent for lookup.
+- Usage logs, per-Key logs, and log details show the searchable client IP. Location lookups prefer the free HTTPS [ipwhois API](https://ipwhois.io/documentation), requesting Chinese or English to match the panel. Rate limits, timeouts, or failures automatically fall back to [IPQuery](https://ipquery.io/); the primary is retried after its cooldown. Caches are keyed by IP and language, shared across log views, and coalesce concurrent identical lookups. Primary successes are cached for 7 days; fallback results and failures for at most 10 minutes. Enrichment never affects request processing, billing, or IP recording. Private addresses are never sent for lookup.
 - Keyword searches in all three diagnostic log views apply only after clicking Query. Typing, Enter, and clearing the field do not query; paging and automatic refresh reuse the last submitted keywords. The per-Key log dialog retains Enter-to-query and Clear filters.
 - CPA-host style isolation for inputs, dialogs, tables, themes, and sticky operation columns.
 
@@ -118,7 +118,8 @@ A new database starts without model rates. Configure and save the rates you need
 
 - Raw CPA API Keys are never persisted; only an HMAC fingerprint and the final four characters are stored.
 - Only a bounded user-request excerpt is retained. Image generation reads the JSON `prompt`; image editing reads the multipart `prompt`. Image binaries, Base64 data, system prompts, tool content, and model responses are never stored.
-- Client IP recording uses `X-Real-IP` overwritten by trusted Nginx and remains active when the IP allowlist is off. Missing addresses and pre-upgrade logs remain blank. Location lookups send only the public IP to IPQuery, never Keys or request content. Its website advertises an unlimited free tier with commercial use and no API key, but abuse-prevention rate limits may still apply. HTTP 429 responses honor `Retry-After`, or pause lookups for 10 minutes if it is absent. Location is approximate.
+- Client IP recording uses `X-Real-IP` overwritten by trusted Nginx and remains active when the IP allowlist is off. Missing addresses and pre-upgrade logs remain blank. Logs store only the original IP, not translated location names. Location lookups send only the public IP to ipwhois / IPQuery, plus the display language to the primary, never Keys or request content.
+- Neither service requires an API key. The [ipwhois documentation](https://ipwhois.io/documentation) allows commercial use of its free endpoint with 1,000 queries per day per querying server IP. [IPQuery](https://ipquery.io/) is free but may apply abuse-prevention limits. Providers independently honor HTTP 429 `Retry-After` headers; without a hint, ipwhois pauses for 24 hours and IPQuery for 10 minutes, while the other service remains available. Paging reuses cached results. IPQuery fallback names may remain English, and ISP names may not be translated. Geography is approximate, not guaranteed city-level location.
 - An unmanaged usage callback is ignored before it can update a managed Key's Token ledger, dollar ledger, or statistics.
 - Plugin data is stored in `/CLIProxyAPI/plugins/codex-carpool/data/codex-carpool.db`.
 - Existing installations on this dollar-meter schema receive additive columns on startup. Migration from older, different metering schemas is not guaranteed; back up the database before upgrading. A fresh installation creates its own empty database.
@@ -163,17 +164,17 @@ From the repository root:
 
 ```bash
 chmod +x build-linux.sh
-VERSION=0.8.4 ./build-linux.sh
+VERSION=0.8.5 ./build-linux.sh
 ```
 
-`0.8.4` is the current release example; replace it with the version you are publishing. The script verifies dependencies, runs unit and race tests, runs `go vet`, and creates the shared library and ZIP package.
+`0.8.5` is the current release example; replace it with the version you are publishing. The script verifies dependencies, runs unit and race tests, runs `go vet`, and creates the shared library and ZIP package.
 
 ## Installation
 
 This example assumes CPA sees `/CLIProxyAPI/plugins` as its plugin directory. For 1Panel / Docker, mount the host plugin directory there and persist the data directory. Back up the database before upgrading and avoid loading two shared libraries with the same plugin ID.
 
 ```bash
-VERSION=0.8.4
+VERSION=0.8.5
 install -D -m 0755 \
   "dist/codex-carpool_${VERSION}.so" \
   "/CLIProxyAPI/plugins/linux/amd64/codex-carpool_${VERSION}.so"
@@ -217,7 +218,7 @@ After restarting CPA, confirm that **Usage Management** is registered and enable
 | GET | `/v0/management/codex-carpool/analysis?key_id=...` | Per-Key settled Token analysis |
 | GET | `/v0/management/codex-carpool/model-ranking` | All-Key daily model ranking |
 | GET / DELETE | `/v0/management/codex-carpool/logs?key_id=...` | Usage-log query and clear |
-| GET | `/v0/management/codex-carpool/ip-locations?ip=...` | IP location for the visible log page; accepts repeated `ip` parameters |
+| GET | `/v0/management/codex-carpool/ip-locations?ip=...&lang=zh` | IP location for the visible log page; repeated `ip` parameters and `zh` / `en` language, falling back to `Accept-Language` when omitted |
 | GET | `/v0/management/codex-carpool/log-storage` | Database and three log-class sizes |
 | GET / DELETE | `/v0/management/codex-carpool/operation-logs` | Runtime-log query and clear |
 | GET / PUT | `/v0/management/codex-carpool/content-filter` | Forbidden-phrase settings |

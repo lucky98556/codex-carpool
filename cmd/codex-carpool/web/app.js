@@ -122,17 +122,26 @@
   // IP enrichment is independent of log loading. Patch only location text so
   // late replies cannot replace a newer page or disturb the table's scroll.
   const logIPLocations=new Map(),pendingLogIPs=new Set();
-  function ipLocationText(ip){if(!ip)return '—';const item=logIPLocations.get(ip);if(!item)return uiText('查询归属中…','Looking up location…');if(item.status==='local')return uiText('内网 / 保留地址','Private / reserved address');if(item.status==='rate_limited')return uiText('归属查询暂不可用','Location lookup unavailable');if(item.status!=='resolved')return uiText('归属未知','Location unknown');return Array.from(new Set([item.country,item.region,item.city].map(value).filter(Boolean))).join(' · ')+(item.isp?' · '+item.isp:'')}
+  const logIPCacheKey=(ip,language=locale())=>ip+'|'+language;
+  function ipLocationText(ip){if(!ip)return '—';const item=logIPLocations.get(logIPCacheKey(ip));if(!item)return uiText('查询归属中…','Looking up location…');if(item.status==='local')return uiText('内网 / 保留地址','Private / reserved address');if(item.status==='rate_limited')return uiText('归属查询暂不可用','Location lookup unavailable');if(item.status!=='resolved')return uiText('归属未知','Location unknown');return Array.from(new Set([item.country,item.region,item.city].map(value).filter(Boolean))).join(' · ')+(item.isp?' · '+item.isp:'')}
   function logIPCell(log){const ip=value(log.client_ip);return '<td class="log-ip-cell"><span title="'+escapeHTML(ip)+'">'+escapeHTML(ip||'—')+'</span><small data-log-ip="'+escapeHTML(ip)+'" title="'+escapeHTML(ipLocationText(ip))+'">'+escapeHTML(ipLocationText(ip))+'</small></td>'}
   function paintLogIPLocations(){document.querySelectorAll('[data-log-ip]').forEach(node=>{const text=ipLocationText(value(node.dataset.logIp));node.textContent=text;node.title=text})}
   async function hydrateLogIPLocations(logs){
-    const ips=Array.from(new Set(logs.map(log=>value(log.client_ip)).filter(Boolean))).filter(ip=>!pendingLogIPs.has(ip)&&(!logIPLocations.has(ip)||Date.parse(logIPLocations.get(ip).expires_at)<=Date.now()));
+    // Pin the language before awaiting: an older reply may cache its own
+    // translation but must never overwrite the current-language display.
+    const language=locale(),cacheKey=ip=>logIPCacheKey(ip,language);
+    const ips=Array.from(new Set(logs.map(log=>value(log.client_ip)).filter(Boolean))).filter(ip=>!pendingLogIPs.has(cacheKey(ip))&&(!logIPLocations.has(cacheKey(ip))||Date.parse(logIPLocations.get(cacheKey(ip)).expires_at)<=Date.now()));
     paintLogIPLocations();if(!ips.length)return;
-    ips.forEach(ip=>pendingLogIPs.add(ip));
-    let locations={};try{const params=new URLSearchParams();ips.forEach(ip=>params.append('ip',ip));locations=(await api('/ip-locations?'+params)).locations||{}}catch{}
-    for(const ip of ips){if(logIPLocations.size>=2048&&!logIPLocations.has(ip))logIPLocations.delete(logIPLocations.keys().next().value);logIPLocations.set(ip,locations[ip]||{status:'unavailable',expires_at:new Date(Date.now()+600000).toISOString()})}
-    ips.forEach(ip=>pendingLogIPs.delete(ip));paintLogIPLocations()
+    ips.forEach(ip=>pendingLogIPs.add(cacheKey(ip)));
+    // A language change may cover both tables plus an open detail dialog.
+    // Keep each enrichment request within the backend's 20-address limit.
+    const locations={};for(let start=0;start<ips.length;start+=20){try{const params=new URLSearchParams({lang:language});ips.slice(start,start+20).forEach(ip=>params.append('ip',ip));Object.assign(locations,(await api('/ip-locations?'+params)).locations||{})}catch{}}
+    for(const ip of ips){const key=cacheKey(ip);if(logIPLocations.size>=2048&&!logIPLocations.has(key))logIPLocations.delete(logIPLocations.keys().next().value);logIPLocations.set(key,locations[ip]||{status:'unavailable',expires_at:new Date(Date.now()+600000).toISOString()})}
+    ips.forEach(ip=>pendingLogIPs.delete(cacheKey(ip)));paintLogIPLocations()
   }
+  // Language changes refresh only enrichment text, preserving log filters,
+  // pagination, dialogs and scroll positions in both tables and log details.
+  try{new MutationObserver(()=>hydrateLogIPLocations(Array.from(document.querySelectorAll('[data-log-ip]'),node=>({client_ip:node.dataset.logIp})))).observe(window.parent.document.documentElement,{attributes:true,attributeFilter:['lang','data-locale','data-language']})}catch{}
   function renderLogs(){const logs=state.logs||[];$('logs').innerHTML=logs.length?logs.map((log,index)=>'<tr><td>'+escapeHTML(formatLogTime(log.requested_at))+'</td><td>'+escapeHTML(keyFor(log.key_id)?.name||'—')+'</td><td>'+escapeHTML(log.model||'—')+'</td><td class="log-request-preview"><span>'+escapeHTML(previewText(log.request_content))+'</span></td><td><span class="decision '+(log.decision==='completed'?'allow':(log.decision==='blocked'||log.decision==='failed'?'reject':'throttle'))+'">'+escapeHTML(decisionText(log))+'</span></td>'+logIPCell(log)+'<td>'+tokens(log.input_tokens)+'</td><td>'+tokens(log.cached_tokens)+'</td><td>'+tokens(log.output_tokens)+'</td><td>'+logCostText(log)+'</td><td>'+escapeHTML(log.status_code||'—')+'</td><td>'+escapeHTML(log.auth_id||'—')+'</td><td title="'+escapeHTML(log.reason||'')+'">'+escapeHTML(log.reason||'—')+'</td><td class="log-action"><button type="button" class="row-action log-detail-open" data-log-index="'+index+'"><svg class="cc-icon"><use href="#cc-icon-eye"></use></svg>'+uiText('查看','View')+'</button></td></tr>').join(''):'<tr><td colspan="14" class="empty">'+uiText('暂无使用日志。','No usage logs yet.')+'</td></tr>';const page=state.decisionPage;$('decision-page-info').textContent=uiText('共 ','Total ')+number(page.total||logs.length)+uiText(' 条','');$('decision-page-number').textContent=uiText('第 ','Page ')+number(page.page||1)+' / '+number(page.total_pages||1)+uiText(' 页','');$('decision-prev').disabled=(page.page||1)<=1;$('decision-next').disabled=(page.page||1)>=(page.total_pages||1);hydrateLogIPLocations(logs)}
   // The standalone Key log dialog owns its paging state so it never changes
   // the global log table or the Key currently open in the analysis drawer.

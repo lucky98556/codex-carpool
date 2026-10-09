@@ -876,7 +876,7 @@ func handleManagement(raw []byte) ([]byte, error) {
 		}
 		return managementJSON(http.StatusOK, logs)
 	case path == apiPrefix+"/ip-locations" && method == http.MethodGet:
-		locations, err := engine.IPLocations(request.Query["ip"])
+		locations, err := engine.IPLocations(request.Query["ip"], managementLanguage(request))
 		if err != nil {
 			return fail(http.StatusBadRequest, err)
 		}

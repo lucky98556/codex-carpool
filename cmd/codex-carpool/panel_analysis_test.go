@@ -10,6 +10,29 @@ import (
 	"testing"
 )
 
+func TestPanelIPEnrichmentPinsLanguageWithoutReloadingLogTables(t *testing.T) {
+	page := panelHTML()
+	// Old-language replies must only populate their own cache; repainting names
+	// must not replace log rows or reset the operator's filters and scroll.
+	for _, marker := range []string{
+		`const logIPCacheKey=(ip,language=locale())=>ip+'|'+language`,
+		`const language=locale(),cacheKey=ip=>logIPCacheKey(ip,language)`,
+		`new URLSearchParams({lang:language})`,
+		`ips.slice(start,start+20)`,
+		`logIPLocations.set(key,locations[ip]`,
+		`attributeFilter:['lang','data-locale','data-language']`,
+		`node.textContent=text;node.title=text`,
+	} {
+		if !strings.Contains(page, marker) {
+			t.Fatalf("language-aware IP enrichment lost marker %q", marker)
+		}
+	}
+	source, err := os.ReadFile("main.go")
+	if err != nil || !strings.Contains(string(source), `engine.IPLocations(request.Query["ip"], managementLanguage(request))`) {
+		t.Fatalf("IP management route must forward its display language: %v", err)
+	}
+}
+
 func TestContentFilterComposerStaysOutsideScrollingForm(t *testing.T) {
 	page := panelHTML()
 	// Rule entry must be a fixed flex sibling of the form, not its last row.

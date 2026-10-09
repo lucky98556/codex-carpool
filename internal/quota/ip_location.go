@@ -13,12 +13,17 @@ import (
 	"time"
 )
 
-const ipLocationCacheLimit = 2048
+const (
+	ipLocationCacheLimit = 2048
+	ipWhoisProvider      = 0
+	ipQueryProvider      = 1
+)
 
 // IPLocation is display-only information. It never participates in admission
 // or billing, and an unavailable lookup does not invalidate a request log.
 type IPLocation struct {
 	Status    string    `json:"status"`
+	Source    string    `json:"source,omitempty"`
 	Country   string    `json:"country,omitempty"`
 	Region    string    `json:"region,omitempty"`
 	City      string    `json:"city,omitempty"`
@@ -32,26 +37,27 @@ type ipLocationEntry struct {
 }
 
 type ipLocationResolver struct {
-	mu       sync.Mutex
-	cache    map[string]*ipLocationEntry
-	retryAt  time.Time
-	slots    chan struct{}
-	client   *http.Client
-	endpoint string
-	now      func() time.Time
+	mu        sync.Mutex
+	cache     map[string]*ipLocationEntry
+	retryAt   [2]time.Time
+	slots     chan struct{}
+	client    *http.Client
+	endpoints [2]string
+	now       func() time.Time
 }
 
 func newIPLocationResolver() *ipLocationResolver {
 	return &ipLocationResolver{
 		cache: make(map[string]*ipLocationEntry), slots: make(chan struct{}, 4),
-		client: &http.Client{Timeout: 3 * time.Second}, endpoint: "https://api.ipquery.io/",
-		now: func() time.Time { return time.Now().UTC() },
+		client:    &http.Client{Timeout: 2 * time.Second},
+		endpoints: [2]string{"https://ipwho.is/", "https://api.ipquery.io/"},
+		now:       func() time.Time { return time.Now().UTC() },
 	}
 }
 
 // IPLocations is called separately from log loading, only for addresses on the
 // visible page. No external service is called on the model request path.
-func (engine *Engine) IPLocations(rawIPs []string) (map[string]IPLocation, error) {
+func (engine *Engine) IPLocations(rawIPs []string, language string) (map[string]IPLocation, error) {
 	if engine == nil || engine.ipLocations == nil {
 		return nil, fmt.Errorf("codex-carpool is not initialized")
 	}
@@ -73,7 +79,7 @@ func (engine *Engine) IPLocations(rawIPs []string) (map[string]IPLocation, error
 	var group sync.WaitGroup
 	for ip := range ips {
 		group.Go(func() {
-			location := engine.ipLocations.lookup(ctx, ip)
+			location := engine.ipLocations.lookup(ctx, ip, language)
 			mu.Lock()
 			results[ip] = location
 			mu.Unlock()
@@ -83,14 +89,24 @@ func (engine *Engine) IPLocations(rawIPs []string) (map[string]IPLocation, error
 	return results, nil
 }
 
-func (resolver *ipLocationResolver) lookup(ctx context.Context, ip string) IPLocation {
+func ipLocationLanguage(language string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(language)), "zh") {
+		return "zh-CN"
+	}
+	return "en"
+}
+
+func (resolver *ipLocationResolver) lookup(ctx context.Context, ip, language string) IPLocation {
 	now := resolver.now()
 	fallback := IPLocation{Status: "unavailable", ExpiresAt: now.Add(10 * time.Minute)}
 	if !isPublicClientIP(ip) {
 		return IPLocation{Status: "local", ExpiresAt: now.Add(7 * 24 * time.Hour)}
 	}
+	// Translated names belong to the display language, not to the stored log.
+	language = ipLocationLanguage(language)
+	cacheKey := ip + "|" + language
 	resolver.mu.Lock()
-	if entry := resolver.cache[ip]; entry != nil {
+	if entry := resolver.cache[cacheKey]; entry != nil {
 		if entry.done != nil {
 			done := entry.done
 			resolver.mu.Unlock()
@@ -110,11 +126,6 @@ func (resolver *ipLocationResolver) lookup(ctx context.Context, ip string) IPLoc
 			return location
 		}
 	}
-	if now.Before(resolver.retryAt) {
-		location := IPLocation{Status: "rate_limited", ExpiresAt: resolver.retryAt}
-		resolver.mu.Unlock()
-		return location
-	}
 	// Evict only completed entries; active lookups remain shared by all views.
 	if len(resolver.cache) >= ipLocationCacheLimit {
 		oldestIP := ""
@@ -131,9 +142,9 @@ func (resolver *ipLocationResolver) lookup(ctx context.Context, ip string) IPLoc
 		delete(resolver.cache, oldestIP)
 	}
 	entry := &ipLocationEntry{done: make(chan struct{})}
-	resolver.cache[ip] = entry
+	resolver.cache[cacheKey] = entry
 	resolver.mu.Unlock()
-	location := resolver.fetch(ctx, ip, fallback)
+	location := resolver.fetch(ctx, ip, language, fallback)
 	resolver.mu.Lock()
 	entry.location = location
 	close(entry.done)
@@ -142,20 +153,46 @@ func (resolver *ipLocationResolver) lookup(ctx context.Context, ip string) IPLoc
 	return location
 }
 
-func (resolver *ipLocationResolver) fetch(ctx context.Context, ip string, fallback IPLocation) IPLocation {
+func (resolver *ipLocationResolver) fetch(ctx context.Context, ip, language string, fallback IPLocation) IPLocation {
 	select {
 	case resolver.slots <- struct{}{}:
 		defer func() { <-resolver.slots }()
 	case <-ctx.Done():
 		return fallback
 	}
+	primary := resolver.fetchProvider(ctx, ip, language, ipWhoisProvider, fallback)
+	if primary.Status == "resolved" {
+		return primary
+	}
+	location := resolver.fetchProvider(ctx, ip, language, ipQueryProvider, fallback)
+	if location.Status != "resolved" && primary.Status == "rate_limited" {
+		location.Status = "rate_limited"
+	}
+	// A fallback or failed lookup is short-lived. A daily primary cooldown must
+	// not pin fallback names for seven days or delay recovery of either service.
+	location.ExpiresAt = resolver.now().Add(10 * time.Minute)
 	resolver.mu.Lock()
-	retryAt := resolver.retryAt
+	for _, retryAt := range resolver.retryAt {
+		if retryAt.After(resolver.now()) && retryAt.Before(location.ExpiresAt) {
+			location.ExpiresAt = retryAt
+		}
+	}
+	resolver.mu.Unlock()
+	return location
+}
+
+func (resolver *ipLocationResolver) fetchProvider(ctx context.Context, ip, language string, provider int, fallback IPLocation) IPLocation {
+	resolver.mu.Lock()
+	retryAt := resolver.retryAt[provider]
 	resolver.mu.Unlock()
 	if resolver.now().Before(retryAt) {
 		return IPLocation{Status: "rate_limited", ExpiresAt: retryAt}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, resolver.endpoint+ip, nil)
+	endpoint := resolver.endpoints[provider] + ip
+	if provider == ipWhoisProvider {
+		endpoint += "?lang=" + language
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return fallback
 	}
@@ -166,16 +203,23 @@ func (resolver *ipLocationResolver) fetch(ctx context.Context, ip string, fallba
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusTooManyRequests {
-		// IPQuery has abuse-prevention limits, not a fixed daily quota. Honor
-		// its retry hint, or briefly pause lookups rather than assuming 24 hours.
-		retryAt := fallback.ExpiresAt
+		// The free ipwhois endpoint has a daily quota; IPQuery only documents
+		// abuse limits. Cooldowns are provider-wide, never per IP or language.
+		pause := 10 * time.Minute
+		if provider == ipWhoisProvider {
+			pause = 24 * time.Hour
+		}
+		retryAt := resolver.now().Add(pause)
 		if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && seconds > 0 {
 			retryAt = resolver.now().Add(time.Duration(seconds) * time.Second)
 		} else if at, err := http.ParseTime(response.Header.Get("Retry-After")); err == nil && at.After(resolver.now()) {
 			retryAt = at
 		}
 		resolver.mu.Lock()
-		resolver.retryAt = retryAt
+		if retryAt.After(resolver.retryAt[provider]) {
+			resolver.retryAt[provider] = retryAt
+		}
+		retryAt = resolver.retryAt[provider]
 		resolver.mu.Unlock()
 		return IPLocation{Status: "rate_limited", ExpiresAt: retryAt}
 	}
@@ -183,7 +227,14 @@ func (resolver *ipLocationResolver) fetch(ctx context.Context, ip string, fallba
 		return fallback
 	}
 	var payload struct {
-		IP       string `json:"ip"`
+		IP         string `json:"ip"`
+		Success    bool   `json:"success"`
+		Country    string `json:"country"`
+		Region     string `json:"region"`
+		City       string `json:"city"`
+		Connection struct {
+			ISP string `json:"isp"`
+		} `json:"connection"`
 		Location struct {
 			Country string `json:"country"`
 			State   string `json:"state"`
@@ -197,11 +248,21 @@ func (resolver *ipLocationResolver) fetch(ctx context.Context, ip string, fallba
 		normalizeClientIP(payload.IP) != ip {
 		return fallback
 	}
-	if strings.TrimSpace(payload.Location.Country+payload.Location.State+payload.Location.City+payload.ISP.ISP) == "" {
+	location := IPLocation{Status: "resolved", Source: "ipquery", Country: payload.Location.Country,
+		Region: payload.Location.State, City: payload.Location.City, ISP: payload.ISP.ISP, ExpiresAt: fallback.ExpiresAt}
+	if provider == ipWhoisProvider {
+		if !payload.Success {
+			return fallback
+		}
+		location = IPLocation{Status: "resolved", Source: "ipwhois", Country: payload.Country, Region: payload.Region,
+			City: payload.City, ISP: payload.Connection.ISP, ExpiresAt: resolver.now().Add(7 * 24 * time.Hour)}
+	}
+	location.Country, location.Region = strings.TrimSpace(location.Country), strings.TrimSpace(location.Region)
+	location.City, location.ISP = strings.TrimSpace(location.City), strings.TrimSpace(location.ISP)
+	if location.Country+location.Region+location.City+location.ISP == "" {
 		return fallback
 	}
-	return IPLocation{Status: "resolved", Country: strings.TrimSpace(payload.Location.Country), Region: strings.TrimSpace(payload.Location.State),
-		City: strings.TrimSpace(payload.Location.City), ISP: strings.TrimSpace(payload.ISP.ISP), ExpiresAt: resolver.now().Add(7 * 24 * time.Hour)}
+	return location
 }
 
 func isPublicClientIP(ip string) bool {
