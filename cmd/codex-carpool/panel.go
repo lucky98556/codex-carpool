@@ -30,6 +30,16 @@ var panelStyles string
 //go:embed web/app.js
 var panelApp string
 
+// Kept separate from quota UI: request analysis is a notification-only client.
+//
+//go:embed web/request-analysis.js
+var panelRequestAnalysis string
+
+// Offline geolocation database management is independent of rate settings.
+//
+//go:embed web/ip-database.js
+var panelIPDatabase string
+
 const panelCoreBridgeMarker = `const api=(path,opt)=>call(base,path,opt),host=(path,opt)=>call('/v0/management',path,opt);`
 
 const panelCoreBridge = panelCoreBridgeMarker + `window.__ccPanelBridge?.attach?.({state,render,renderLogs,renderOperationalLogs,cpaLocale:locale,uiText,showToast,say,tokens});`
@@ -44,5 +54,5 @@ func panelHTML() string {
 	// browser logic back into Go.
 	app := strings.Replace(panelApp, panelCoreBridgeMarker, panelCoreBridge, 1)
 	page = strings.Replace(page, "</head>", "<script>"+panelBootstrap+"</script><style>"+panelStyles+"</style></head>", 1)
-	return strings.Replace(page, "</body>", "<script>"+app+"</script></body>", 1)
+	return strings.Replace(page, "</body>", "<script>"+panelRequestAnalysis+"</script><script>"+panelIPDatabase+"</script><script>"+app+"</script></body>", 1)
 }

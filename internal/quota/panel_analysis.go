@@ -210,6 +210,25 @@ func (engine *Engine) DecisionLogPage(keyID, decision, search string, page, page
 // DecisionLogPageInRange applies optional inclusive UTC boundaries without
 // changing the unfiltered log-page contract used by existing callers.
 func (engine *Engine) DecisionLogPageInRange(keyID, decision, search string, from, to time.Time, page, pageSize int) (DecisionLogPage, error) {
+	return engine.decisionLogPageFiltered(keyID, decision, search, "", false, from, to, page, pageSize)
+}
+
+func (engine *Engine) RequestLogPage(keyID, search, ip string, from, to time.Time, page, pageSize int) (DecisionLogPage, error) {
+	// Analysis windows are half-open; ordinary log filters stay inclusive.
+	if !to.IsZero() {
+		to = to.Add(-time.Millisecond)
+	}
+	if ip != "" {
+		normalized := normalizeClientIP(ip)
+		if normalized == "" {
+			return DecisionLogPage{}, fmt.Errorf("invalid IP address")
+		}
+		ip = normalized
+	}
+	return engine.decisionLogPageFiltered(keyID, "", search, ip, true, from, to, page, pageSize)
+}
+
+func (engine *Engine) decisionLogPageFiltered(keyID, decision, search, ip string, analysis bool, from, to time.Time, page, pageSize int) (DecisionLogPage, error) {
 	if engine == nil {
 		return DecisionLogPage{}, fmt.Errorf("codex-carpool is not initialized")
 	}
@@ -220,14 +239,14 @@ func (engine *Engine) DecisionLogPageInRange(keyID, decision, search string, fro
 	if err := engine.flushPending(); err != nil {
 		return DecisionLogPage{}, err
 	}
-	items, total, err := engine.store.ListDecisionLogsPageInRange(keyID, decision, search, from, to, pageSize, (page-1)*pageSize)
+	items, total, err := engine.store.listDecisionLogsPage(keyID, decision, search, ip, analysis, from, to, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return DecisionLogPage{}, err
 	}
 	totalPages := pageCount(total, pageSize)
 	if totalPages > 0 && page > totalPages {
 		page = totalPages
-		items, total, err = engine.store.ListDecisionLogsPageInRange(keyID, decision, search, from, to, pageSize, (page-1)*pageSize)
+		items, total, err = engine.store.listDecisionLogsPage(keyID, decision, search, ip, analysis, from, to, pageSize, (page-1)*pageSize)
 		if err != nil {
 			return DecisionLogPage{}, err
 		}

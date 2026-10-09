@@ -277,6 +277,18 @@ CREATE TABLE IF NOT EXISTS request_logs (
   cost_micros INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_request_logs_key_time ON request_logs(key_id, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_request_logs_time ON request_logs(requested_at);
+CREATE TABLE IF NOT EXISTS request_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_request_alerts_subject ON request_alerts(key_id,kind,subject,last_seen);
+CREATE INDEX IF NOT EXISTS idx_request_alerts_time ON request_alerts(last_seen);
 CREATE TABLE IF NOT EXISTS operational_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   occurred_at INTEGER NOT NULL,

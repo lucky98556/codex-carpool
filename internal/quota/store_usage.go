@@ -394,6 +394,10 @@ func (store *Store) PruneRetention(usageBefore, logBefore, analysisBefore time.T
 		return result, err
 	}
 	result.OperationalLogs, _ = deleted.RowsAffected()
+	// Findings have the same retention boundary as their supporting logs.
+	if _, err := tx.Exec(`DELETE FROM request_alerts WHERE last_seen < ?`, logCutoff); err != nil {
+		return result, err
+	}
 	if _, err := tx.Exec(`DELETE FROM usage_analysis_buckets WHERE bucket_at < ?`, analysisBefore.UTC().UnixMilli()); err != nil {
 		return result, err
 	}

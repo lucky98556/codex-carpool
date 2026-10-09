@@ -53,6 +53,12 @@ func (store *Store) ListDecisionLogsPage(keyID, decision, search string, limit, 
 }
 
 func (store *Store) ListDecisionLogsPageInRange(keyID, decision, search string, from, to time.Time, limit, offset int) ([]DecisionLog, int, error) {
+	return store.listDecisionLogsPage(keyID, decision, search, "", false, from, to, limit, offset)
+}
+
+// Analysis drill-down includes interceptions and matches the IP exactly;
+// ordinary usage/content log views keep their existing separation.
+func (store *Store) listDecisionLogsPage(keyID, decision, search, ip string, analysis bool, from, to time.Time, limit, offset int) ([]DecisionLog, int, error) {
 	keyID, decision, search = strings.TrimSpace(keyID), strings.ToLower(strings.TrimSpace(decision)), strings.TrimSpace(search)
 	if limit <= 0 || limit > 100 {
 		limit = 20
@@ -68,7 +74,9 @@ func (store *Store) ListDecisionLogsPageInRange(keyID, decision, search string, 
 	}
 	// Content-expression logs are a dedicated view of blocked requests. Filter
 	// them by their stable reason while keeping the decision model consistent.
-	if decision == "forbidden" {
+	if analysis {
+		where = append(where, "l.decision IN ('completed','failed','blocked')")
+	} else if decision == "forbidden" {
 		where = append(where, "l.reason=?")
 		args = append(args, "content_forbidden")
 	} else {
@@ -84,6 +92,10 @@ func (store *Store) ListDecisionLogsPageInRange(keyID, decision, search string, 
 		where = append(where, "(l.model LIKE ? OR l.decision LIKE ? OR l.reason LIKE ? OR l.auth_id LIKE ? OR l.request_content LIKE ? OR p.name LIKE ? OR p.key_suffix LIKE ? OR l.client_ip LIKE ?)")
 		pattern := "%" + search + "%"
 		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+	}
+	if ip != "" {
+		where = append(where, "l.client_ip=?")
+		args = append(args, ip)
 	}
 	if !from.IsZero() {
 		where = append(where, "l.requested_at>=?")

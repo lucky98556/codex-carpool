@@ -1,3 +1,5 @@
+github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261008081544-02f04aa559ac h1:QzJvikmi/EVRBnoRfXJKs+DgS6NsdG1oQIZKXszGOJ8=
+github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261008081544-02f04aa559ac/go.mod h1:sj5LMpsqB4IWdwIrcmmBJM6m+rW/uOQLSGUPhKkqdh8=
 github.com/mattn/go-sqlite3 v1.14.28 h1:ThEiQrnbtumT+QMknw63Befp/ce/nUPgBPMlRFEum7A=
 github.com/mattn/go-sqlite3 v1.14.28/go.mod h1:Uh1q+B4BYcTPb+yiD3kU8Ct7aC0hY9fxUwlHK0RXw+Y=
 github.com/router-for-me/CLIProxyAPI/v7 v7.2.97 h1:cHVVEa7HA0pbq2rPIoU5E+ST5HKBHBGsM5CSlTZZ5mE=

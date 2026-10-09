@@ -10,13 +10,43 @@ import (
 	"testing"
 )
 
-func TestPanelIPEnrichmentPinsLanguageWithoutReloadingLogTables(t *testing.T) {
+func TestRequestAnalysisIsEmbeddedWithFixedScopedLayoutAndRegisteredRoutes(t *testing.T) {
 	page := panelHTML()
-	// Old-language replies must only populate their own cache; repainting names
-	// must not replace log rows or reset the operator's filters and scroll.
+	if !strings.Contains(page, `params[field]=keyLogExactRange[field]`) {
+		t.Fatal("analysis log drill-down lost original timestamp precision")
+	}
+	for _, marker := range []string{`id="request-analysis-open"`, `id="key-detail-request-analysis"`, `id="request-analysis-dialog"`, `id="request-analysis-monitor-enabled"`, `#request-analysis-dialog[open]{display:flex!important`, `#request-analysis-dialog::backdrop`, `#request-analysis-dialog>header`, `#request-analysis-dialog>.request-analysis-body`, `#request-analysis-dialog>footer`, `#request-analysis-dialog button`, `#request-analysis-dialog input`, `#request-analysis-dialog select`, `#request-analysis-dialog .ra-table-wrap th{position:sticky!important`, `window.__ccCreateRequestAnalysis=`, `requestAnalysisUI=window.__ccCreateRequestAnalysis`, `analysis','1'`, `params.set('ip',state.keyLogIP)`} {
+		if !strings.Contains(page, marker) {
+			t.Fatalf("request analysis missing %q", marker)
+		}
+	}
+	if strings.Index(page, `window.__ccCreateRequestAnalysis=`) > strings.Index(page, `requestAnalysisUI=window.__ccCreateRequestAnalysis`) {
+		t.Fatal("analysis module must precede initialization")
+	}
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{`{Method: http.MethodGet, Path: "/" + pluginName + "/request-analysis"`, `{Method: http.MethodGet, Path: "/" + pluginName + "/request-monitor"`, `{Method: http.MethodPut, Path: "/" + pluginName + "/request-monitor"`} {
+		if !strings.Contains(string(source), route) {
+			t.Fatalf("analysis management route not registered: %s", route)
+		}
+	}
+}
+
+func TestPanelIPEnrichmentSharesOfflineCacheAndInvalidatesOldDatabaseReplies(t *testing.T) {
+	page := panelHTML()
+	// Locale changes repaint labels without replacing log rows; an update
+	// invalidates the old database's cached and in-flight location replies.
 	for _, marker := range []string{
-		`const logIPCacheKey=(ip,language=locale())=>ip+'|'+language`,
-		`const language=locale(),cacheKey=ip=>logIPCacheKey(ip,language)`,
+		`const logIPCacheKey=ip=>ip`,
+		`generation=logIPGeneration,cacheKey=logIPCacheKey`,
+		`if(generation!==logIPGeneration)return`,
+		`logIPGeneration++;logIPLocations.clear();pendingLogIPs.clear()`,
+		`try{await readLogIPDatabaseStatus();}catch{}`,
+		`if(generation===logIPGeneration)acceptLogIPRevision(status.revision)`,
+		`path==='/ip-database'?readLogIPDatabaseStatus(true):api(path,opt)`,
+		`new Intl.DisplayNames([locale()],{type:'region'})`,
 		`new URLSearchParams({lang:language})`,
 		`ips.slice(start,start+20)`,
 		`logIPLocations.set(key,locations[ip]`,
@@ -30,6 +60,27 @@ func TestPanelIPEnrichmentPinsLanguageWithoutReloadingLogTables(t *testing.T) {
 	source, err := os.ReadFile("main.go")
 	if err != nil || !strings.Contains(string(source), `engine.IPLocations(request.Query["ip"], managementLanguage(request))`) {
 		t.Fatalf("IP management route must forward its display language: %v", err)
+	}
+}
+
+func TestIPDatabaseManagementHasScopedLayoutAndRegisteredRoutes(t *testing.T) {
+	page := panelHTML()
+	for _, marker := range []string{`id="ip-database-open"`, `id="ip-database-dialog"`, `id="ip-database-check"`, `id="ip-database-update"`, `#ip-database-dialog[open]{display:flex!important`, `#ip-database-dialog::backdrop`, `#ip-database-dialog>header`, `#ip-database-dialog>.ip-database-body`, `#ip-database-dialog>footer`, `#ip-database-dialog button`, `window.__ccCreateIPDatabase=`, `window.__ccCreateIPDatabase({api`} {
+		if !strings.Contains(page, marker) {
+			t.Fatalf("IP database panel missing %q", marker)
+		}
+	}
+	if strings.Index(page, `window.__ccCreateIPDatabase=`) > strings.Index(page, `window.__ccCreateIPDatabase({api`) {
+		t.Fatal("IP database module must precede initialization")
+	}
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{`{Method: http.MethodGet, Path: "/" + pluginName + "/ip-database"`, `{Method: http.MethodPost, Path: "/" + pluginName + "/ip-database/check"`, `{Method: http.MethodPost, Path: "/" + pluginName + "/ip-database/update"`} {
+		if !strings.Contains(string(source), route) {
+			t.Fatalf("IP database route not registered: %s", route)
+		}
 	}
 }
 
@@ -410,7 +461,7 @@ func TestPanelKeepsSearchAndOperationColumnsHostSafe(t *testing.T) {
 		`uiText('管理','Manage')`, `uiText('日志','Logs')`, `点击“管理”查看详细分析`,
 		`selectedLogs:[]`, `keyLogs:[]`, `keyTrends:{}`, `dailyModelUsage:{models:[]}`,
 		`id="key-log-dialog"`, `id="key-logs"`, `data-key-log="`,
-		`function renderKeyLogs()`, `async function loadKeyLogs(reset=false)`, `function openKeyLogs(keyID)`,
+		`function renderKeyLogs()`, `async function loadKeyLogs(reset=false)`, `function openKeyLogs(keyID,filters={})`,
 		`key_id:state.keyLogKeyID`, `page_size:'10'`,
 		`id="key-log-from"`, `id="key-log-to"`, `id="key-log-search"`, `id="key-log-query"`, `id="key-log-filter-clear"`,
 		`data-clear-search="key-log-search" data-clear-query="key-log-query"`, `params.from=from.toISOString()`, `params.to=to.toISOString()`, `params.query=query`,

@@ -42,9 +42,11 @@ plugin_file="dist/codex-carpool_${package_version}.so"
 archive_file="dist/codex-carpool_${package_version}_linux_amd64.zip"
 test -s "$plugin_file"
 test -s "$archive_file"
+test -s dist/checksums.txt
 
-sha256sum "$plugin_file" "$archive_file" | tee "${archive_file}.sha256"
+# Makefile 已按 CPA 附件名称生成校验文件，保留原 sidecar 输出供人工核验。
+tee "${archive_file}.sha256" < dist/checksums.txt
 
 echo
 echo '==> Build succeeded'
-ls -lh "$plugin_file" "$archive_file" "${archive_file}.sha256"
+ls -lh "$plugin_file" "$archive_file" dist/checksums.txt "${archive_file}.sha256"

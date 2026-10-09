@@ -181,6 +181,8 @@ func managementErrorCode(cause error) string {
 		return "analysis_date_invalid"
 	case strings.Contains(message, "hour granularity range"):
 		return "analysis_hour_range_invalid"
+	case strings.Contains(message, "request analysis range"):
+		return "request_analysis_range_invalid"
 	case strings.Contains(message, "analysis end") || strings.Contains(message, "analysis range"):
 		return "analysis_range_invalid"
 	case strings.Contains(message, "analysis granularity"):
@@ -239,6 +241,8 @@ func localizedManagementError(language, code string) string {
 		chinese, english = "统计日期必须使用 YYYY-MM-DD 格式。", "Reporting dates must use the YYYY-MM-DD format."
 	case "analysis_range_invalid":
 		chinese, english = "统计结束日期不得早于开始日期，且区间最多 366 天。", "The end date must not precede the start date, and the range is limited to 366 days."
+	case "request_analysis_range_invalid":
+		chinese, english = "请求分析只支持最近 30 天内有效的起止时间，请缩短或调整区间。", "Request analysis requires a valid interval within the last 30 days. Adjust the time range."
 	case "analysis_hour_range_invalid":
 		chinese, english = "按小时统计最多支持 31 个自然日，请缩短日期区间。", "Hourly analysis supports at most 31 calendar days. Shorten the date range."
 	case "analysis_granularity_invalid":
@@ -552,6 +556,12 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 				{Method: http.MethodGet, Path: "/" + pluginName + "/model-ranking", Description: "Returns the all-Key daily model Token and dollar usage ranking."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/logs", Description: "Filters and pages compact per-Key routing and usage decision logs."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/ip-locations", Description: "Returns cached IP geolocation for the visible request log page."},
+				{Method: http.MethodGet, Path: "/" + pluginName + "/ip-database", Description: "Returns local ip2region database status."},
+				{Method: http.MethodPost, Path: "/" + pluginName + "/ip-database/check", Description: "Checks the ip2region project repository for database updates."},
+				{Method: http.MethodPost, Path: "/" + pluginName + "/ip-database/update", Description: "Downloads and validates an IPv4/IPv6 database update."},
+				{Method: http.MethodGet, Path: "/" + pluginName + "/request-analysis", Description: "Aggregates retained requests, IP sources and anomaly evidence globally or per Key."},
+				{Method: http.MethodGet, Path: "/" + pluginName + "/request-monitor", Description: "Returns request anomaly monitoring status."},
+				{Method: http.MethodPut, Path: "/" + pluginName + "/request-monitor", Description: "Enables or disables notification-only request anomaly monitoring."},
 				{Method: http.MethodDelete, Path: "/" + pluginName + "/logs", Description: "Clears routing and usage decision logs for one Key without changing its quota."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/log-storage", Description: "Returns the SQLite footprint and per-log logical storage usage."},
 				{Method: http.MethodGet, Path: "/" + pluginName + "/operation-logs", Description: "Lists plugin runtime and error logs."},
@@ -870,11 +880,51 @@ func handleManagement(raw []byte) ([]byte, error) {
 		if err != nil {
 			return fail(http.StatusBadRequest, err)
 		}
-		logs, err := engine.DecisionLogPageInRange(strings.TrimSpace(request.Query.Get("key_id")), strings.TrimSpace(request.Query.Get("decision")), strings.TrimSpace(request.Query.Get("query")), from, to, parsePage(request.Query.Get("page")), parseLogPageSize(pageSize))
+		var logs quota.DecisionLogPage
+		if request.Query.Get("analysis") == "1" {
+			logs, err = engine.RequestLogPage(request.Query.Get("key_id"), request.Query.Get("query"), request.Query.Get("ip"), from, to, parsePage(request.Query.Get("page")), parseLogPageSize(pageSize))
+		} else {
+			logs, err = engine.DecisionLogPageInRange(strings.TrimSpace(request.Query.Get("key_id")), strings.TrimSpace(request.Query.Get("decision")), strings.TrimSpace(request.Query.Get("query")), from, to, parsePage(request.Query.Get("page")), parseLogPageSize(pageSize))
+		}
 		if err != nil {
 			return fail(http.StatusBadRequest, err)
 		}
 		return managementJSON(http.StatusOK, logs)
+	case path == apiPrefix+"/request-analysis" && method == http.MethodGet:
+		from, to, err := parseLogTimeRange(request.Query.Get("from"), request.Query.Get("to"))
+		if err != nil {
+			return fail(http.StatusBadRequest, err)
+		}
+		snapshot, err := engine.RequestAnalysis(request.Query.Get("key_id"), from, to, parsePage(request.Query.Get("page")), managementLanguage(request), request.Query.Get("source"))
+		if err != nil {
+			if managementErrorCode(err) == "request_analysis_range_invalid" {
+				return fail(http.StatusBadRequest, err)
+			}
+			return fail(http.StatusServiceUnavailable, err)
+		}
+		return managementJSON(http.StatusOK, snapshot)
+	case path == apiPrefix+"/request-monitor" && method == http.MethodGet:
+		return managementJSON(http.StatusOK, engine.RequestMonitorStatus())
+	case path == apiPrefix+"/request-monitor" && method == http.MethodPut:
+		var body struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(request.Body, &body); err != nil || body.Enabled == nil {
+			return fail(http.StatusBadRequest, errors.New("enabled is required"))
+		}
+		status, err := engine.SetRequestMonitor(*body.Enabled)
+		if err != nil {
+			return fail(http.StatusInternalServerError, err)
+		}
+		return managementJSON(http.StatusOK, status)
+	case path == apiPrefix+"/ip-database" && method == http.MethodGet:
+		return managementJSON(http.StatusOK, engine.IPLocationDatabase())
+	case (path == apiPrefix+"/ip-database/check" || path == apiPrefix+"/ip-database/update") && method == http.MethodPost:
+		status, err := engine.RunIPLocationDatabaseUpdate(path == apiPrefix+"/ip-database/update")
+		if err != nil {
+			return fail(http.StatusConflict, err)
+		}
+		return managementJSON(http.StatusAccepted, status)
 	case path == apiPrefix+"/ip-locations" && method == http.MethodGet:
 		locations, err := engine.IPLocations(request.Query["ip"], managementLanguage(request))
 		if err != nil {

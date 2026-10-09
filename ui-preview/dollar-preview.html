@@ -26,11 +26,18 @@
     if(path.includes('/model-definitions/'))return json({models});
     if(!path.startsWith('/v0/management'))return nativeFetch(input,options);
     if(path.endsWith('/summary'))return json(summary);
+    if(path.endsWith('/request-monitor')){if(method==='PUT')window.previewRequestMonitor=!!body().enabled;return json({enabled:window.previewRequestMonitor!==false,alert_count:1,last_checked:new Date().toISOString()})}
+    if(path.endsWith('/request-analysis')){
+      // Synthetic request-analysis data; never call external providers here.
+      const to=url.searchParams.get('to')||new Date().toISOString(),from=url.searchParams.get('from')||new Date(Date.parse(to)-86400000).toISOString(),all=logs.map((log,i)=>({ip:log.client_ip,keys:['preview-key'],requests:[120,45,5][i],tokens:[31230,19820,0][i],cost_micros:log.cost_micros,first:from,last:to,new:i===1,common:i===0,location:i===2?{status:'local'}:{status:'resolved',country:'United States',region:'California',city:'Mountain View',isp:'Google'}})),source=url.searchParams.get('source'),ips=all.filter(ip=>!source||source==='new'&&ip.new||source==='common'&&ip.common);
+      return json({from,to,overview:{requests:170,success:165,failed:0,blocked:5,tokens:51050,cost_micros:82745,distinct_ips:3,new_ips:1,missing_ip_requests:0,unpriced_requests:0,located_requests:165},points:Array.from({length:24},(_,i)=>({at:new Date(Date.parse(from)+i*(Date.parse(to)-Date.parse(from))/24).toISOString(),requests:i===19?38:i%5+3,failed:0,ips:i%3+1})),ips,ip_total:ips.length,page:1,total_pages:ips.length?1:0,countries:[{name:'United States',requests:165}],isps:[{name:'Google',requests:165}],baselines:[{key_id:'preview-key',requests:500,active_days:5,hourly_p95:25,learning:false}],alerts:[{id:1,key_id:'preview-key',kind:'new_ip_volume',ip:logs[1].client_ip,observed:45,baseline:0,threshold:20,window_from:new Date(Date.parse(to)-3600000).toISOString(),window_to:to,first_seen:to,last_seen:to}],alert_total:1,monitor:{enabled:window.previewRequestMonitor!==false,alert_count:1,last_checked:new Date().toISOString()}});
+    }
     if(path.endsWith('/keys')){if(method==='GET')return json({keys:[policy]});if(method==='POST'||method==='PUT'){Object.assign(policy,body().policy||{});Object.assign(summary.keys[0],policy);return json({key:policy})}return json({status:'ok'})}
     if(path.endsWith('/keys/reset'))return json({status:'ok'});
     if(path.endsWith('/models'))return json(method==='GET'?{models}:{status:'ok'});
     if(path.endsWith('/rates')){if(method==='GET')return json({rates});rates=(body().rates||[]).map(rate=>({...rate,updated_at:new Date().toISOString()}));return json({rates})}
-    if(path.endsWith('/ip-locations')){const locations={},zh=url.searchParams.get('lang')==='zh';for(const ip of url.searchParams.getAll('ip'))locations[ip]={status:ip.startsWith('10.')?'local':'resolved',source:'ipwhois',country:zh?'美国':'United States',region:zh?'加利福尼亚州':'California',city:zh?'山景城':'Mountain View',isp:'Google',expires_at:new Date(Date.now()+86400000).toISOString()};return json({locations})}
+    if(path.endsWith('/ip-database'))return json({source:'embedded',revision:'8104997908c98d2213e3b716bfc2b70113c2ba1e',database_date:'2026-10-08T08:14:16Z',bytes:48400314,updating:false,update_available:false});
+    if(path.endsWith('/ip-locations')){const locations={};for(const ip of url.searchParams.getAll('ip'))locations[ip]={status:ip.startsWith('10.')?'local':'resolved',source:'ip2region',country:'United States',country_code:'US',region:'California',city:'Mountain View',isp:'Google',expires_at:new Date(Date.now()+86400000).toISOString()};return json({locations})}
     if(path.endsWith('/logs')){const page=Math.max(1,Number(url.searchParams.get('page'))||1),pageSize=Math.max(1,Number(url.searchParams.get('page_size'))||10),search=url.searchParams.get('query')||'',source=(url.searchParams.has('key_id')&&pageSize===10?keyDialogLogs:logs).filter(log=>!search||[log.model,log.request_content,log.client_ip].some(value=>value.includes(search))),totalPages=Math.max(1,Math.ceil(source.length/pageSize)),items=source.slice((page-1)*pageSize,page*pageSize);return json({logs:items,page,page_size:pageSize,total:source.length,total_pages:totalPages})}
     if(path.endsWith('/operation-logs'))return json({logs:operationLogs,page:1,page_size:10,total:operationLogs.length,total_pages:1});
     if(path.endsWith('/model-ranking'))return json({from:later(-12),to:later(12),timezone:'Asia/Shanghai',total_tokens:8946000,request_count:27,cost_micros:18423500,models:[{model:'gpt-5.6-terra',total_tokens:4210000,request_count:12,input_tokens:2850000,cached_tokens:910000,output_tokens:450000,cost_micros:8920000},{model:'gpt-5.5',total_tokens:2736000,request_count:8,input_tokens:1760000,cached_tokens:676000,output_tokens:300000,cost_micros:5215000},{model:'claude-sonnet-4-6',total_tokens:1280000,request_count:4,input_tokens:810000,cached_tokens:300000,output_tokens:170000,cost_micros:3108500},{model:'gemini-3-pro-preview',total_tokens:720000,request_count:3,input_tokens:510000,cached_tokens:120000,output_tokens:90000,cost_micros:1180000}]});
@@ -42,13 +49,15 @@
     return json({status:'ok'});
   };
   window.fetch=mockFetch;
-  Promise.all(['../cmd/codex-carpool/web/index.html','../cmd/codex-carpool/web/bootstrap.js','../cmd/codex-carpool/web/styles.css','../cmd/codex-carpool/web/app.js'].map(path=>nativeFetch(path,{cache:'no-store'}).then(response=>response.text()))).then(([page,bootstrap,styles,app])=>{
+  Promise.all(['../cmd/codex-carpool/web/index.html','../cmd/codex-carpool/web/bootstrap.js','../cmd/codex-carpool/web/styles.css','../cmd/codex-carpool/web/app.js','../cmd/codex-carpool/web/request-analysis.js','../cmd/codex-carpool/web/ip-database.js'].map(path=>nativeFetch(path,{cache:'no-store'}).then(response=>response.text()))).then(([page,bootstrap,styles,app,requestAnalysis,ipDatabase])=>{
     // Inject scripts as DOM nodes after replacing the page. Putting the panel
     // source into document.write made preview parsing sensitive to inline code.
     const previewParams=new URLSearchParams(location.search),previewLocale=previewParams.get('locale'),previewTheme=previewParams.get('theme');
     page=page.replaceAll('__CODEX_CARPOOL_VERSION__','preview').replace('<html lang="zh-CN">','<html lang="'+(previewLocale==='en'?'en-US':'zh-CN')+'"'+(previewTheme==='dark'?' data-theme="dark"':'')+'>').replace('</head>','<style>'+styles+'</style></head>');
     document.open();document.write(page);document.close();
     const bootstrapScript=document.createElement('script');bootstrapScript.text=bootstrap;document.head.append(bootstrapScript);
+    const analysisScript=document.createElement('script');analysisScript.text=requestAnalysis;document.body.append(analysisScript);
+    const ipDatabaseScript=document.createElement('script');ipDatabaseScript.text=ipDatabase;document.body.append(ipDatabaseScript);
     const appScript=document.createElement('script');appScript.text=app;document.body.append(appScript);
   }).catch(error=>{document.body.innerHTML='<pre>预览加载失败：'+String(error.message||error)+'</pre>'});
 })();

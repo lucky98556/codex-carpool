@@ -104,11 +104,11 @@ type OperationalLog struct {
 
 // ModelCatalogEntry is synchronized from CPA by the management panel.
 type ModelCatalogEntry struct {
-	ID          string    `json:"id"`
-	DisplayName string    `json:"display_name"`
-	Owner       string    `json:"owner"`
-	Available   bool      `json:"available"`
-	SyncedAt    time.Time `json:"synced_at"`
+	ID           string    `json:"id"`
+	DisplayName  string    `json:"display_name"`
+	Owner        string    `json:"owner"`
+	Available    bool      `json:"available"`
+	SyncedAt     time.Time `json:"synced_at"`
 	rateCardOnly bool
 }
 
@@ -273,8 +273,12 @@ type Engine struct {
 	cyclesMu sync.RWMutex
 	cycles   map[string]budgetCycleState
 
-	store       *Store
-	ipLocations *ipLocationResolver
+	store              *Store
+	ipLocations        *ipLocationResolver
+	requestMonitorMu   sync.Mutex
+	requestMonitor     RequestMonitorStatus
+	requestMonitorStop chan struct{}
+	requestMonitorDone chan struct{}
 
 	pendingMu       sync.Mutex
 	pendingRequests []pendingRequest
@@ -369,6 +373,11 @@ func Open(cfg RuntimeConfig) (*Engine, error) {
 		_ = store.Close()
 		return nil, err
 	}
+	monitorEnabled, err := store.loadRequestMonitor()
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
 	pendingRequests, err := store.LoadPendingRequests(now)
 	if err != nil {
 		_ = store.Close()
@@ -394,7 +403,10 @@ func Open(cfg RuntimeConfig) (*Engine, error) {
 		states:                 engineStates{keys: make(map[string]*keyMeterState), spend: make(map[string]*keyMeterState)},
 		cycles:                 cycles,
 		store:                  store,
-		ipLocations:            newIPLocationResolver(),
+		ipLocations:            newIPLocationResolver(cfg.DatabasePath),
+		requestMonitor:         RequestMonitorStatus{Enabled: monitorEnabled},
+		requestMonitorStop:     make(chan struct{}),
+		requestMonitorDone:     make(chan struct{}),
 		pendingRequests:        append(make([]pendingRequest, 0, len(pendingRequests)+128), pendingRequests...),
 		capturedRequestContent: make(map[string]capturedRequestContent),
 		contentFilterSettings:  filter,
@@ -418,6 +430,7 @@ func Open(cfg RuntimeConfig) (*Engine, error) {
 	engine.replaceMeterStates(tokenEvents, spendEvents, now, engine.policiesByID)
 	go engine.flushLoop()
 	go engine.modelRateSyncLoop()
+	go engine.requestMonitorLoop()
 	return engine, nil
 }
 
@@ -1303,6 +1316,11 @@ func (engine *Engine) close(force bool) error {
 		engine.closeErr = fmt.Errorf("checkpoint pending requests: %w", err)
 	}
 	engine.usageClosed.Store(true)
+	if engine.ipLocations != nil {
+		engine.ipLocations.close()
+	}
+	close(engine.requestMonitorStop)
+	<-engine.requestMonitorDone
 	close(engine.rateSyncStop)
 	<-engine.rateSyncDone
 	engine.rateSyncRunMu.Lock()

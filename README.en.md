@@ -74,9 +74,22 @@ Search, enable, or disable built-in and custom RE2 expressions; the add-expressi
 - Each added Key has an independent IP allowlist switch, accepting IPv4/IPv6 addresses and CIDR ranges separated by semicolons. It works in both Budget-enforced and Track-only modes; disabling the switch retains its entries. An enabled allowlist rejects missing or nonmatching source IPs and records the rejection. A trusted reverse proxy must overwrite `X-Real-IP`, for example with Nginx `proxy_set_header X-Real-IP $remote_addr;`.
 - Content-regex blocking is enabled by default with built-in and custom RE2 expressions. Optional per-Key access hours and hourly, daily, monthly, and yearly usage trends are available.
 - The all-Key daily model ranking shows Tokens, priced USD, and request counts. Per-Key request logs have time-range and keyword filters and pagination. The panel shows database and separate usage, content-block, and runtime-log sizes; records older than 30 days are automatically pruned, with effective cleanup recorded in the runtime log.
-- Usage logs, per-Key logs, and log details show the searchable client IP. Location lookups prefer the free HTTPS [ipwhois API](https://ipwhois.io/documentation), requesting Chinese or English to match the panel. Rate limits, timeouts, or failures automatically fall back to [IPQuery](https://ipquery.io/); the primary is retried after its cooldown. Caches are keyed by IP and language, shared across log views, and coalesce concurrent identical lookups. Primary successes are cached for 7 days; fallback results and failures for at most 10 minutes. Enrichment never affects request processing, billing, or IP recording. Private addresses are never sent for lookup.
+- Usage logs, per-Key logs, and log details show the searchable client IP. Bundled [ip2region](https://github.com/lionsoul2014/ip2region) IPv4 / IPv6 databases resolve country, region, city and ISP offline, with no external IP lookup provider. A shared, language-independent cache holds at most 2,048 IPs for 7 days. Country labels follow the panel language; region, city and ISP names retain database text. Enrichment never affects request processing, billing, IP recording or allowlists.
 - Keyword searches in all three diagnostic log views apply only after clicking Query. Typing, Enter, and clearing the field do not query; paging and automatic refresh reuse the last submitted keywords. The per-Key log dialog retains Enter-to-query and Clear filters.
 - CPA-host style isolation for inputs, dialogs, tables, themes, and sticky operation columns.
+
+## Request analysis center
+
+Open **Request analysis** in the top toolbar for all Keys, or from a Key's management drawer for that Key. Fixed controls support the last 24 hours, 7 days, 30 days and custom ranges. The backend aggregates all retained matching terminal requests, not just the visible log page.
+
+- Overview/trends show requests, success/failure/block counts, unique/new IPs, stored total Tokens and priced USD. Ignored usage callbacks are excluded. Success rate includes blocked requests in its denominator; historical prices are not recalculated.
+- Common/new source rankings and paged IP details show associated Keys, first/last timestamps in the range, frequency, Tokens and USD. Log drill-down matches IP exactly, with the same Key/time scope, including content interceptions.
+- Country/ISP distributions resolve all IPs in the complete range locally, weight by request count and expose coverage and unresolved counts. Country identity uses ISO codes, not translated names. Local/reserved addresses are separate; unknown locations are never guessed. Location is approximate, not an identity or risk verdict.
+- Monitoring is enabled by default with a persistent independent switch, regardless of quota state or IP allowlist. Every minute it compares the latest hour with the preceding 7 days. A baseline needs ≥50 requests across ≥3 active days; otherwise it is learning. Common IPs need ≥10 requests across ≥2 active days. New sources are absent from at least one associated Key's baseline, not automatically suspicious.
+- Alerts require ≥20 requests from a new IP in the latest hour; or ≥30 requests with IP count ≥twice historical active-hour P95 and ≥4 IPs; or traffic ≥three times historical active-hour request P95 and ≥50 requests. Geography alone never triggers an alert.
+- The badge shows the last 24 hours' alert count. The center shows the latest 50 matching alerts plus total count, observed values, baseline, thresholds and log links. Findings for the same Key/type/IP within 6 hours merge; only new findings create a `request_anomaly` runtime log. Disabling monitoring retains history without generating new findings.
+
+No automatic blocking or external notifications. Analysis/baselines depend on retained 30-day request logs; clearing/expiring logs affects this panel, not cumulative usage, existing charges or quota. Buckets use UTC; timestamps display in browser local time. Rules are explainable heuristics, not security verdicts.
 
 ## Content-filter scope
 
@@ -118,14 +131,23 @@ A new database starts without model rates. Configure and save the rates you need
 
 - Raw CPA API Keys are never persisted; only an HMAC fingerprint and the final four characters are stored.
 - Only a bounded user-request excerpt is retained. Image generation reads the JSON `prompt`; image editing reads the multipart `prompt`. Image binaries, Base64 data, system prompts, tool content, and model responses are never stored.
-- Client IP recording uses `X-Real-IP` overwritten by trusted Nginx and remains active when the IP allowlist is off. Missing addresses and pre-upgrade logs remain blank. Logs store only the original IP, not translated location names. Location lookups send only the public IP to ipwhois / IPQuery, plus the display language to the primary, never Keys or request content.
-- Neither service requires an API key. The [ipwhois documentation](https://ipwhois.io/documentation) allows commercial use of its free endpoint with 1,000 queries per day per querying server IP. [IPQuery](https://ipquery.io/) is free but may apply abuse-prevention limits. Providers independently honor HTTP 429 `Retry-After` headers; without a hint, ipwhois pauses for 24 hours and IPQuery for 10 minutes, while the other service remains available. Paging reuses cached results. IPQuery fallback names may remain English, and ISP names may not be translated. Geography is approximate, not guaranteed city-level location.
+- Client IP recording uses `X-Real-IP` overwritten by trusted Nginx and remains active when the IP allowlist is off. Missing addresses and pre-upgrade logs remain blank. Logs store only the original IP, not location names. Lookups run locally; user IPs, Keys and request content are not sent to external providers.
+- The project's free offline data is updated irregularly and is not authoritative real-time location. Databases and their license ship with the plugin, adding about 46 MiB of uncompressed data, without requiring another service. Chinese regions/cities generally use Chinese; other regions generally use English. Only country labels are localized by the browser.
+
 - An unmanaged usage callback is ignored before it can update a managed Key's Token ledger, dollar ledger, or statistics.
 - Plugin data is stored in `/CLIProxyAPI/plugins/codex-carpool/data/codex-carpool.db`.
 - Existing installations on this dollar-meter schema receive additive columns on startup. Migration from older, different metering schemas is not guaranteed; back up the database before upgrading. A fresh installation creates its own empty database.
 - Safe plugin reload checkpoints unresolved callback markers so they can settle at the original request time and rate after reload.
 - Budgets settle from actual usage after CPA completes and reports a request. Concurrent requests can pass admission before any one of them settles, so the budget is a settled-usage threshold and a gate for subsequent requests, not a pre-authorized hard cap for one request or concurrent in-flight traffic.
 - CPA remains responsible for credentials and scheduling; this plugin does not create or edit account pools.
+
+### IP location database updates
+
+Open **IP database** in the top toolbar to see the source, commit revision, date (data-directory commit time) and size. **Check updates** queries the ip2region project GitHub repository; **Update database** becomes available when database contents differ. Only manual actions contact the internet: no scheduled download and no online IP lookup fallback. GitHub limits or outages do not stop local lookups.
+
+Both XDB files are pinned to one commit and validated for size, Git blob checksum, protocol and index bounds before publication. Updated files live beside the plugin SQLite database under `ip2region/<revision>/`; `current.json` selects the complete IPv4 / IPv6 pair. Successful updates take effect immediately and invalidate location caches without a restart. Failures retain the previous pair; startup loads valid updates, otherwise using bundled data. Checks, updates and failures write runtime logs. Existing client IPs and billed costs are unchanged.
+
+Refreshing logs or opening the database dialog reads the plugin's local revision. Updates made from another browser invalidate this page's old location cache and refresh visible logs and open request-analysis panels. This revision check does not automatically contact GitHub.
 
 ## Build environment
 
@@ -164,17 +186,17 @@ From the repository root:
 
 ```bash
 chmod +x build-linux.sh
-VERSION=0.8.5 ./build-linux.sh
+VERSION=0.8.6 ./build-linux.sh
 ```
 
-`0.8.5` is the current release example; replace it with the version you are publishing. The script verifies dependencies, runs unit and race tests, runs `go vet`, and creates the shared library and ZIP package.
+`0.8.6` is the current release example; replace it with the version you are publishing. The script verifies dependencies, runs unit and race tests, runs `go vet`, and creates the shared library, ZIP package and `checksums.txt` required by the plugin store. The library at the ZIP root is named `codex-carpool-v<version>.so`.
 
 ## Installation
 
 This example assumes CPA sees `/CLIProxyAPI/plugins` as its plugin directory. For 1Panel / Docker, mount the host plugin directory there and persist the data directory. Back up the database before upgrading and avoid loading two shared libraries with the same plugin ID.
 
 ```bash
-VERSION=0.8.5
+VERSION=0.8.6
 install -D -m 0755 \
   "dist/codex-carpool_${VERSION}.so" \
   "/CLIProxyAPI/plugins/linux/amd64/codex-carpool_${VERSION}.so"
@@ -218,7 +240,10 @@ After restarting CPA, confirm that **Usage Management** is registered and enable
 | GET | `/v0/management/codex-carpool/analysis?key_id=...` | Per-Key settled Token analysis |
 | GET | `/v0/management/codex-carpool/model-ranking` | All-Key daily model ranking |
 | GET / DELETE | `/v0/management/codex-carpool/logs?key_id=...` | Usage-log query and clear |
-| GET | `/v0/management/codex-carpool/ip-locations?ip=...&lang=zh` | IP location for the visible log page; repeated `ip` parameters and `zh` / `en` language, falling back to `Accept-Language` when omitted |
+| GET | `/v0/management/codex-carpool/ip-locations?ip=...&lang=zh` | Offline locations for up to 20 repeated `ip` parameters; `lang` remains compatible but does not change raw database data |
+| GET | `/v0/management/codex-carpool/ip-database` | Local ip2region database and check/update status |
+| POST | `/v0/management/codex-carpool/ip-database/check` | Manually start an asynchronous database-update check |
+| POST | `/v0/management/codex-carpool/ip-database/update` | Manually download and validate the IPv4 / IPv6 database pair |
 | GET | `/v0/management/codex-carpool/log-storage` | Database and three log-class sizes |
 | GET / DELETE | `/v0/management/codex-carpool/operation-logs` | Runtime-log query and clear |
 | GET / PUT | `/v0/management/codex-carpool/content-filter` | Forbidden-phrase settings |

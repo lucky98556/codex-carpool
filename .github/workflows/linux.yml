@@ -27,6 +27,8 @@ jobs:
         run: make test-race
       - name: Vet plugin source
         run: go vet ./...
+      - name: Verify release packaging rules
+        run: node --test tests/package-test.cjs
       - name: Build Linux native plugin
         run: make build
       - name: Package plugin archive
@@ -35,4 +37,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codex-carpool-linux-amd64
-          path: dist/codex-carpool_*_linux_amd64.zip
+          path: |
+            dist/codex-carpool_*_linux_amd64.zip
+            dist/checksums.txt
