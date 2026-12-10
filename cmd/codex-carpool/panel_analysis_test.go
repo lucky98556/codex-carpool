@@ -120,6 +120,8 @@ func TestPanelUsesDollarBudgetsAndNoAccountPoolUI(t *testing.T) {
 	page := panelHTML()
 	for _, marker := range []string{
 		`id="five-hour-budget"`, `id="seven-day-budget"`, `id="rate-card-dialog"`,
+		`id="concurrency-limit" type="number" min="0" step="1"`, `#policy-dialog #concurrency-limit-hint`,
+		`['并发上限','Concurrent request limit']`, `concurrency_limit:concurrencyLimit`,
 		`id="allowed-models-list"`, `id="allowed-models-search"`, `id="allowed-models-all"`,
 		`id="access-limited"`, `id="access-rule-list"`, `id="access-rule-add"`,
 		`id="key-detail-ip-whitelist"`, `id="ip-whitelist-dialog"`,

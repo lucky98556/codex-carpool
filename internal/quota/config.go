@@ -50,6 +50,7 @@ type KeyPolicy struct {
 	KeySuffix          string       `yaml:"key_suffix" json:"key_suffix,omitempty"`
 	FiveHourBudgetUSD  float64      `yaml:"five_hour_budget_usd" json:"five_hour_budget_usd"`
 	SevenDayBudgetUSD  float64      `yaml:"seven_day_budget_usd" json:"seven_day_budget_usd"`
+	ConcurrencyLimit   *int         `yaml:"concurrency_limit" json:"concurrency_limit,omitempty"`
 	AllowedModels      []string     `yaml:"allowed_models" json:"allowed_models"`
 	AccessRules        []AccessRule `yaml:"access_rules" json:"access_rules"`
 	AccessTimezone     string       `yaml:"access_timezone" json:"access_timezone"`
@@ -57,6 +58,13 @@ type KeyPolicy struct {
 	IPWhitelistEnabled bool         `yaml:"ip_whitelist_enabled" json:"ip_whitelist_enabled"`
 	Enabled            bool         `yaml:"enabled" json:"enabled"`
 	Disabled           bool         `yaml:"disabled" json:"disabled"`
+}
+
+func (policy KeyPolicy) concurrencyLimit() int {
+	if policy.ConcurrencyLimit == nil {
+		return 0
+	}
+	return *policy.ConcurrencyLimit
 }
 
 // RuntimeConfig is the validated immutable/startup view used by the engine.
@@ -162,6 +170,11 @@ func normalizePolicy(policy KeyPolicy) (KeyPolicy, error) {
 	if _, err := dollarBudgetMicros(policy.SevenDayBudgetUSD); err != nil {
 		return KeyPolicy{}, fmt.Errorf("seven_day_budget_usd: %w", err)
 	}
+	limit := policy.concurrencyLimit()
+	if limit < 0 {
+		return KeyPolicy{}, fmt.Errorf("concurrency_limit must be a non-negative integer")
+	}
+	policy.ConcurrencyLimit = &limit
 	seen := make(map[string]struct{}, len(policy.AllowedModels))
 	models := make([]string, 0, len(policy.AllowedModels))
 	for _, model := range policy.AllowedModels {

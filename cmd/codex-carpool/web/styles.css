@@ -293,6 +293,7 @@ html,body{margin:0;min-height:100%;background:var(--cc-page-bg);color:var(--cc-i
 #policy-dialog label,#rate-card-dialog label,#content-filter-dialog label{display:grid!important;gap:6px!important;color:var(--cc-muted)!important;font-size:12px!important}
 #policy-dialog input,#policy-dialog select,#rate-card-dialog input,#content-filter-dialog input{box-sizing:border-box!important;width:100%!important;min-height:36px!important;padding:0 10px!important;border:1px solid var(--cc-line-strong)!important;border-radius:9px!important;background:var(--cc-card)!important;color:var(--cc-ink)!important;font:13px/1 Inter,"PingFang SC","Microsoft YaHei",Arial,sans-serif!important;outline:none!important}
 #policy-dialog .form-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important;margin-top:12px!important}
+#policy-dialog #concurrency-limit-hint{margin:6px 0 0;color:var(--cc-muted);font-size:12px;line-height:1.5}
 #policy-dialog .policy-models{display:grid!important;gap:10px!important;margin-top:14px!important;padding:12px!important;border:1px solid var(--cc-line)!important;border-radius:12px!important;background:color-mix(in srgb,var(--cc-card) 96%,var(--cc-primary-soft))!important}
 #policy-dialog .policy-models-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important}
 #policy-dialog .policy-models-head>div:first-child{display:grid!important;gap:3px!important}

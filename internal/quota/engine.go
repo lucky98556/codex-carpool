@@ -284,6 +284,10 @@ type Engine struct {
 	pendingRequests []pendingRequest
 	pendingCount    atomic.Int64
 
+	concurrencyMu   sync.Mutex
+	activeRequests  map[string]string
+	activeByKeyHash map[string]int
+
 	requestContentMu       sync.Mutex
 	capturedRequestContent map[string]capturedRequestContent
 
@@ -408,6 +412,8 @@ func Open(cfg RuntimeConfig) (*Engine, error) {
 		requestMonitorStop:     make(chan struct{}),
 		requestMonitorDone:     make(chan struct{}),
 		pendingRequests:        append(make([]pendingRequest, 0, len(pendingRequests)+128), pendingRequests...),
+		activeRequests:         make(map[string]string),
+		activeByKeyHash:        make(map[string]int),
 		capturedRequestContent: make(map[string]capturedRequestContent),
 		contentFilterSettings:  filter,
 		contentFilterMatcher:   contentMatcher,

@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS key_policies (
   key_suffix TEXT NOT NULL DEFAULT '',
   five_hour_budget_usd REAL NOT NULL DEFAULT 0,
   seven_day_budget_usd REAL NOT NULL DEFAULT 0,
+  concurrency_limit INTEGER NOT NULL DEFAULT 0,
   allowed_models TEXT NOT NULL DEFAULT '[]',
   access_rules TEXT NOT NULL DEFAULT '[]',
   access_timezone TEXT NOT NULL DEFAULT 'UTC',
@@ -337,6 +338,7 @@ CREATE INDEX IF NOT EXISTS idx_filter_normalized ON content_filter_terms(normali
 	// the rate profile gain fields.
 	for _, column := range []struct{ table, name, definition string }{
 		{"key_policies", "disabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"key_policies", "concurrency_limit", "INTEGER NOT NULL DEFAULT 0"},
 		{"key_policies", "ip_whitelist", "TEXT NOT NULL DEFAULT '[]'"},
 		{"key_policies", "ip_whitelist_enabled", "INTEGER NOT NULL DEFAULT 0"},
 		{"model_rates", "profile_json", "TEXT NOT NULL DEFAULT ''"},
@@ -474,23 +476,23 @@ func (store *Store) insertPolicy(policy KeyPolicy, ignore bool) (sql.Result, err
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if ignore {
-		return store.db.Exec(`INSERT OR IGNORE INTO key_policies(key_id,name,key_sha256,key_suffix,five_hour_budget_usd,seven_day_budget_usd,allowed_models,access_rules,access_timezone,ip_whitelist,ip_whitelist_enabled,enabled,disabled,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, validated.ID, validated.Name, validated.KeySHA256, validated.KeySuffix, validated.FiveHourBudgetUSD,
-			validated.SevenDayBudgetUSD, string(models), string(rules), validated.AccessTimezone, string(ipWhitelist), boolToInt(validated.IPWhitelistEnabled), boolToInt(validated.Enabled), boolToInt(validated.Disabled), now, now)
+		return store.db.Exec(`INSERT OR IGNORE INTO key_policies(key_id,name,key_sha256,key_suffix,five_hour_budget_usd,seven_day_budget_usd,concurrency_limit,allowed_models,access_rules,access_timezone,ip_whitelist,ip_whitelist_enabled,enabled,disabled,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, validated.ID, validated.Name, validated.KeySHA256, validated.KeySuffix, validated.FiveHourBudgetUSD,
+			validated.SevenDayBudgetUSD, validated.concurrencyLimit(), string(models), string(rules), validated.AccessTimezone, string(ipWhitelist), boolToInt(validated.IPWhitelistEnabled), boolToInt(validated.Enabled), boolToInt(validated.Disabled), now, now)
 	}
-	return store.db.Exec(`INSERT INTO key_policies(key_id,name,key_sha256,key_suffix,five_hour_budget_usd,seven_day_budget_usd,allowed_models,access_rules,access_timezone,ip_whitelist,ip_whitelist_enabled,enabled,disabled,created_at,updated_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key_id) DO UPDATE SET name=excluded.name,key_sha256=excluded.key_sha256,key_suffix=excluded.key_suffix,
-five_hour_budget_usd=excluded.five_hour_budget_usd,seven_day_budget_usd=excluded.seven_day_budget_usd,allowed_models=excluded.allowed_models,
+	return store.db.Exec(`INSERT INTO key_policies(key_id,name,key_sha256,key_suffix,five_hour_budget_usd,seven_day_budget_usd,concurrency_limit,allowed_models,access_rules,access_timezone,ip_whitelist,ip_whitelist_enabled,enabled,disabled,created_at,updated_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key_id) DO UPDATE SET name=excluded.name,key_sha256=excluded.key_sha256,key_suffix=excluded.key_suffix,
+five_hour_budget_usd=excluded.five_hour_budget_usd,seven_day_budget_usd=excluded.seven_day_budget_usd,concurrency_limit=excluded.concurrency_limit,allowed_models=excluded.allowed_models,
 access_rules=excluded.access_rules,access_timezone=excluded.access_timezone,ip_whitelist=excluded.ip_whitelist,ip_whitelist_enabled=excluded.ip_whitelist_enabled,
 enabled=excluded.enabled,disabled=excluded.disabled,updated_at=excluded.updated_at`,
-		validated.ID, validated.Name, validated.KeySHA256, validated.KeySuffix, validated.FiveHourBudgetUSD, validated.SevenDayBudgetUSD,
+		validated.ID, validated.Name, validated.KeySHA256, validated.KeySuffix, validated.FiveHourBudgetUSD, validated.SevenDayBudgetUSD, validated.concurrencyLimit(),
 		string(models), string(rules), validated.AccessTimezone, string(ipWhitelist), boolToInt(validated.IPWhitelistEnabled), boolToInt(validated.Enabled), boolToInt(validated.Disabled), now, now)
 }
 
 func (store *Store) LoadPolicies() ([]KeyPolicy, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	rows, err := store.db.Query(`SELECT key_id,name,key_sha256,key_suffix,five_hour_budget_usd,seven_day_budget_usd,allowed_models,access_rules,access_timezone,ip_whitelist,ip_whitelist_enabled,enabled,disabled FROM key_policies ORDER BY key_id`)
+	rows, err := store.db.Query(`SELECT key_id,name,key_sha256,key_suffix,five_hour_budget_usd,seven_day_budget_usd,concurrency_limit,allowed_models,access_rules,access_timezone,ip_whitelist,ip_whitelist_enabled,enabled,disabled FROM key_policies ORDER BY key_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +503,7 @@ func (store *Store) LoadPolicies() ([]KeyPolicy, error) {
 		var models, rules, ipWhitelist string
 		var enabled, disabled, ipWhitelistEnabled int
 		if err := rows.Scan(&policy.ID, &policy.Name, &policy.KeySHA256, &policy.KeySuffix, &policy.FiveHourBudgetUSD,
-			&policy.SevenDayBudgetUSD, &models, &rules, &policy.AccessTimezone, &ipWhitelist, &ipWhitelistEnabled, &enabled, &disabled); err != nil {
+			&policy.SevenDayBudgetUSD, &policy.ConcurrencyLimit, &models, &rules, &policy.AccessTimezone, &ipWhitelist, &ipWhitelistEnabled, &enabled, &disabled); err != nil {
 			return nil, err
 		}
 		policy.Enabled = enabled != 0

@@ -52,7 +52,7 @@ INSERT INTO model_rates VALUES('legacy-model',1000000,250000,4000000,0);`); err 
 	}
 }
 
-func TestOpenStoreAddsAndPersistsDisabledKeyState(t *testing.T) {
+func TestOpenStoreAddsAndPersistsKeyPolicyFields(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("native plugin database lock is Linux-only")
 	}
@@ -69,6 +69,11 @@ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);`); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
+	fingerprint := strings.Repeat("a", 64)
+	if _, err := db.Exec(`INSERT INTO key_policies(key_id, name, key_sha256, created_at, updated_at) VALUES (?, ?, ?, 0, 0)`, "disabled", "Legacy", fingerprint); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +81,13 @@ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);`); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := KeyPolicy{ID: "disabled", Name: "Disabled", KeySHA256: strings.Repeat("a", 64), Enabled: true, Disabled: true,
+	policies, err := store.LoadPolicies()
+	if err != nil || len(policies) != 1 || policies[0].concurrencyLimit() != 0 {
+		_ = store.Close()
+		t.Fatalf("legacy policy should default to unlimited: %+v, err=%v", policies, err)
+	}
+	limit := 3
+	policy := KeyPolicy{ID: "disabled", Name: "Disabled", KeySHA256: fingerprint, Enabled: true, Disabled: true, ConcurrencyLimit: &limit,
 		IPWhitelistEnabled: true, IPWhitelist: []string{"203.0.113.0/24"}}
 	if err := store.UpsertPolicy(policy); err != nil {
 		_ = store.Close()
@@ -90,8 +101,9 @@ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);`); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	policies, err := store.LoadPolicies()
+	policies, err = store.LoadPolicies()
 	if err != nil || len(policies) != 1 || !policies[0].Disabled || !policies[0].Enabled ||
+		policies[0].concurrencyLimit() != limit ||
 		!policies[0].IPWhitelistEnabled || len(policies[0].IPWhitelist) != 1 || policies[0].IPWhitelist[0] != "203.0.113.0/24" {
 		t.Fatalf("reopened disabled policy = %+v, err=%v", policies, err)
 	}

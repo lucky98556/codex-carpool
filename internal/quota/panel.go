@@ -20,6 +20,7 @@ type KeySnapshot struct {
 	AllowedModels      []string            `json:"allowed_models"`
 	FiveHourBudgetUSD  float64             `json:"five_hour_budget_usd"`
 	SevenDayBudgetUSD  float64             `json:"seven_day_budget_usd"`
+	ConcurrencyLimit   int                 `json:"concurrency_limit"`
 	AccessRules        []AccessRule        `json:"access_rules"`
 	AccessTimezone     string              `json:"access_timezone"`
 	IPWhitelist        []string            `json:"ip_whitelist"`
@@ -201,7 +202,8 @@ func (engine *Engine) Summary(now time.Time) SummarySnapshot {
 			KeySuffix: policy.KeySuffix, Enabled: policy.Enabled, Disabled: policy.Disabled,
 			AllowedModels:     append([]string(nil), policy.AllowedModels...),
 			FiveHourBudgetUSD: policy.FiveHourBudgetUSD, SevenDayBudgetUSD: policy.SevenDayBudgetUSD,
-			AccessRules: append([]AccessRule(nil), policy.AccessRules...), AccessTimezone: policy.AccessTimezone,
+			ConcurrencyLimit: policy.concurrencyLimit(),
+			AccessRules:      append([]AccessRule(nil), policy.AccessRules...), AccessTimezone: policy.AccessTimezone,
 			IPWhitelist: append([]string(nil), policy.IPWhitelist...), IPWhitelistEnabled: policy.IPWhitelistEnabled,
 			DollarSpend: engine.dollarSpendSnapshot(policy, now),
 		})
@@ -276,6 +278,10 @@ func (engine *Engine) UpsertPolicy(policy KeyPolicy, rawAPIKey string) (KeyPolic
 		// Quota edits omit this independently managed setting.
 		policy.IPWhitelist = existing.IPWhitelist
 		policy.IPWhitelistEnabled = existing.IPWhitelistEnabled
+	}
+	if exists && policy.ConcurrencyLimit == nil {
+		// Existing API clients can edit budgets without clearing the limit.
+		policy.ConcurrencyLimit = existing.ConcurrencyLimit
 	}
 	validated, err := normalizePolicy(policy)
 	if err != nil {

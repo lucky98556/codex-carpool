@@ -11,8 +11,8 @@ import (
 
 	"codex-carpool/internal/quota"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 func TestParseLogTimeRangeUsesRFC3339AndRejectsReversedRange(t *testing.T) {
@@ -123,6 +123,12 @@ func TestAdmissionErrorsAreLocalizedWithoutChangingTheirStableCode(t *testing.T)
 	}
 	if got := admissionStatusCode("ip_not_allowed"); got != http.StatusForbidden {
 		t.Fatalf("IP whitelist HTTP status = %d, want 403", got)
+	}
+	if got := admissionStatusCode("key_concurrency_limit_reached"); got != http.StatusTooManyRequests {
+		t.Fatalf("Key concurrency limit HTTP status = %d, want 429", got)
+	}
+	if got := localizedAdmissionMessage("zh", "key_concurrency_limit_reached", "ignored"); got != "此 Key 已达到并发上限，请稍后重试。" {
+		t.Fatalf("Chinese concurrency limit message = %q", got)
 	}
 	if got := managementErrorCode(errors.New("ip_whitelist: invalid IP address or CIDR")); got != "ip_whitelist_invalid" {
 		t.Fatalf("IP whitelist management error code = %q", got)
@@ -251,7 +257,7 @@ func TestManagementRegistrationUsesUsageManagementMenuName(t *testing.T) {
 }
 
 func TestPluginRegistrationAndRequestInterceptorCleanup(t *testing.T) {
-	registration := pluginRegistration()
+	registration := pluginRegistration(requestLifecycleSchema)
 	if registration.Metadata.Name != pluginDisplayName {
 		t.Fatalf("plugin display name = %q, want %q", registration.Metadata.Name, pluginDisplayName)
 	}
@@ -260,6 +266,12 @@ func TestPluginRegistrationAndRequestInterceptorCleanup(t *testing.T) {
 	}
 	if !registration.Capabilities.RequestInterceptor {
 		t.Fatal("plugin registration must enable the native request interceptor")
+	}
+	if registration.SchemaVersion != requestLifecycleSchema || !registration.Capabilities.RequestLifecyclePlugin {
+		t.Fatalf("request lifecycle negotiation failed: %+v", registration)
+	}
+	if legacy := pluginRegistration(1); legacy.SchemaVersion != 1 || legacy.Capabilities.RequestLifecyclePlugin {
+		t.Fatalf("legacy host cannot load this registration: %+v", legacy)
 	}
 	raw, err := handleMethod(pluginabi.MethodRequestInterceptAfter, nil)
 	if err != nil {

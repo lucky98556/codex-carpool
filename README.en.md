@@ -48,7 +48,7 @@ The Manage drawer provides time/granularity filters, budget reset times, cost br
 
 ### Key policy and independent IP allowlist
 
-The policy editor controls Key state, budgets, CPA-supported model selection, and optional access hours. The IP allowlist has its own switch and retains its entries when disabled.
+The policy editor controls Key state, budgets, concurrency, CPA-supported model selection, and optional access hours. Leave the concurrency limit empty or enter `0` for unlimited access. New requests receive HTTP `429` when the Key reaches the limit, including in Track only mode. The IP allowlist has its own switch and retains its entries when disabled.
 
 ![Key budget and model policy](docs/screenshots/key-policy-zh-CN.png)
 
@@ -139,6 +139,7 @@ A new database starts without model rates. Configure and save the rates you need
 - Existing installations on this dollar-meter schema receive additive columns on startup. Migration from older, different metering schemas is not guaranteed; back up the database before upgrading. A fresh installation creates its own empty database.
 - Safe plugin reload checkpoints unresolved callback markers so they can settle at the original request time and rate after reload.
 - Budgets settle from actual usage after CPA completes and reports a request. Concurrent requests can pass admission before any one of them settles, so the budget is a settled-usage threshold and a gate for subsequent requests, not a pre-authorized hard cap for one request or concurrent in-flight traffic.
+- Concurrency limits require the request lifecycle API introduced in CPA v7.2.103. Each CPA instance reserves one slot per client request, including its internal retries. CPA notifies the plugin to release it on completion, failure or cancellation.
 - CPA remains responsible for credentials and scheduling; this plugin does not create or edit account pools.
 
 ### IP location database updates
@@ -151,7 +152,7 @@ Refreshing logs or opening the database dialog reads the plugin's local revision
 
 ## Build environment
 
-- Build on Linux amd64 with Go 1.26+ (required by this repository's `go.mod`), a CGO-capable C compiler, `make`, `zip`, and Git.
+- Build on Linux amd64 with Go 1.26.10 or newer, a CGO-capable C compiler, `make`, `zip`, and Git. The minimum Go version is specified in `go.mod`.
 - Run on a CPA installation with native-plugin, management-API, and terminal-usage-callback support. No fixed CPA version number is imposed here: verify registration, request interception, settlement callbacks, and the management panel against the CPA version you actually run. Older builds lacking these capabilities cannot load this plugin.
 
 On Debian / Ubuntu Linux amd64, install the system build tools:
@@ -161,7 +162,7 @@ sudo apt-get update
 sudo apt-get install -y build-essential make zip git ca-certificates
 ```
 
-Install Go 1.26 or newer using the [official Linux instructions](https://go.dev/doc/install); your distribution's package may be too old. Then verify the environment:
+Install Go using the [official Linux instructions](https://go.dev/doc/install), then verify the environment:
 
 ```bash
 go version

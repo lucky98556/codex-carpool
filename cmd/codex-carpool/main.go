@@ -53,8 +53,8 @@ import (
 
 	"codex-carpool/internal/quota"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 const (
@@ -63,6 +63,8 @@ const (
 	pluginGitHubRepository = "https://github.com/lucky98556/codex-carpool"
 	apiPrefix              = "/v0/management/" + pluginName
 	requestContextHeader   = "X-Codex-Carpool-Request-ID"
+	// Schema 2 adds request completion and direct response termination.
+	requestLifecycleSchema uint32 = 2
 	// Native shutdown has no host-side timeout. Keep a short plugin-owned
 	// drain window, then preserve durable reservations and release CPA instead
 	// of holding a reload or process stop until an upstream weekly reset.
@@ -193,6 +195,10 @@ func managementErrorCode(cause error) string {
 		return "access_schedule_invalid"
 	case strings.Contains(message, "ip_whitelist"):
 		return "ip_whitelist_invalid"
+	case strings.Contains(message, "cpa request lifecycle"):
+		return "concurrency_lifecycle_unavailable"
+	case strings.Contains(message, "concurrency_limit"):
+		return "concurrency_limit_invalid"
 	case strings.Contains(message, "invalid re2 expression"):
 		return "content_filter_expression_invalid"
 	case strings.Contains(message, "content-filter expression") && strings.Contains(message, "must not match empty"):
@@ -253,6 +259,10 @@ func localizedManagementError(language, code string) string {
 		chinese, english = "访问时段配置无效，请检查时区、星期和起止时间。", "The access schedule is invalid. Check the time zone, weekdays, and start/end times."
 	case "ip_whitelist_invalid":
 		chinese, english = "IP 白名单配置无效；启用时至少填写一个有效 IP 或网段，多个地址用英文分号分隔。", "The IP whitelist is invalid. Enter at least one valid IP address or CIDR when enabled, separated by semicolons."
+	case "concurrency_limit_invalid":
+		chinese, english = "并发上限必须是非负整数。", "The concurrency limit must be a non-negative integer."
+	case "concurrency_lifecycle_unavailable":
+		chinese, english = "并发上限需要 CPA v7.2.103 或更高版本的请求生命周期接口。", "Concurrency limits require the request lifecycle API in CPA v7.2.103 or later."
 	case "content_filter_expression_invalid":
 		chinese, english = "正则表达式无效，请检查 RE2 语法、长度和重复项。", "The regular expression is invalid. Check its RE2 syntax, length, and duplicates."
 	case "content_filter_expression_empty":
@@ -279,11 +289,8 @@ func localizedManagementError(language, code string) string {
 	return localizedManagementMessage(language, chinese, english)
 }
 
-// schedulerLanguage reads the caller's language from the same scheduler
-// headers already used to identify the managed API Key. This keeps quota 403,
-// 429, and 503 responses localized without requiring any CPA ABI change.
-func schedulerLanguage(request pluginapi.SchedulerPickRequest) string {
-	for name, values := range request.Options.Headers {
+func admissionLanguage(headers map[string][]string) string {
+	for name, values := range headers {
 		if !strings.EqualFold(name, "accept-language") || len(values) == 0 {
 			continue
 		}
@@ -312,6 +319,10 @@ func localizedAdmissionMessage(language, code, fallback string) string {
 		chinese, english = "所请求模型尚未配置费率。", "The requested model has no configured rate."
 	case "key_dollar_budget_exhausted":
 		chinese, english = "此 Key 已达到设置的额度。", "This API key has reached its configured quota."
+	case quota.ConcurrencyLimitReached:
+		chinese, english = "此 Key 已达到并发上限，请稍后重试。", "This API Key has reached its concurrent request limit. Please retry shortly."
+	case quota.ConcurrencyUnavailable:
+		chinese, english = "当前 CPA 请求缺少生命周期支持，无法执行此 Key 的并发上限。", "CPA did not provide the request lifecycle required to enforce this Key's concurrency limit."
 	case "content_forbidden":
 		chinese, english = "请求内容命中拦截表达式，已拒绝处理。", "The request was rejected because it matched a content-blocking expression."
 	case "quota_persistence_unavailable":
@@ -346,10 +357,11 @@ type registration struct {
 }
 
 type registrationCapability struct {
-	Scheduler          bool `json:"scheduler"`
-	UsagePlugin        bool `json:"usage_plugin"`
-	RequestInterceptor bool `json:"request_interceptor"`
-	ManagementAPI      bool `json:"management_api"`
+	Scheduler              bool `json:"scheduler"`
+	UsagePlugin            bool `json:"usage_plugin"`
+	RequestInterceptor     bool `json:"request_interceptor"`
+	RequestLifecyclePlugin bool `json:"request_lifecycle_plugin,omitempty"`
+	ManagementAPI          bool `json:"management_api"`
 }
 
 // Native RPC cannot serialize Go handlers. The host binds management.handle
@@ -403,8 +415,9 @@ type contentFilterRequest struct {
 }
 
 var runtime struct {
-	mu     sync.RWMutex
-	engine *quota.Engine
+	mu               sync.RWMutex
+	engine           *quota.Engine
+	requestLifecycle bool
 }
 
 func main() {}
@@ -525,10 +538,17 @@ func releaseRuntimeEngine(engine *quota.Engine) {
 func handleMethod(method string, request []byte) ([]byte, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
-		if err := configure(request); err != nil {
+		var host struct {
+			SchemaVersion uint32 `json:"schema_version"`
+		}
+		if err := json.Unmarshal(request, &host); err != nil {
+			return nil, fmt.Errorf("decode CPA plugin registration: %w", err)
+		}
+		registration := pluginRegistration(host.SchemaVersion)
+		if err := configure(registration.Capabilities.RequestLifecyclePlugin); err != nil {
 			return nil, err
 		}
-		return okEnvelope(pluginRegistration())
+		return okEnvelope(registration)
 	case pluginabi.MethodSchedulerPick:
 		return pickAuth(request)
 	case pluginabi.MethodUsageHandle:
@@ -537,6 +557,15 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		return interceptRequestBeforeAuth(request)
 	case pluginabi.MethodRequestInterceptAfter:
 		return okEnvelope(pluginapi.RequestInterceptResponse{ClearHeaders: []string{requestContextHeader}})
+	case pluginabi.MethodRequestComplete:
+		var completion pluginapi.RequestCompletion
+		if err := json.Unmarshal(request, &completion); err != nil {
+			return nil, fmt.Errorf("decode CPA request completion: %w", err)
+		}
+		if engine := currentEngine(); engine != nil {
+			engine.CompleteRequest(completion.RequestID)
+		}
+		return okEnvelope(struct{}{})
 	case pluginabi.MethodManagementRegister:
 		return okEnvelope(managementRegistration{
 			Routes: []managementRoute{
@@ -592,7 +621,7 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 	}
 }
 
-func configure(request []byte) error {
+func configure(requestLifecycle bool) error {
 	// The host must call lifecycle registration to enable a native plugin, but
 	// its YAML payload is intentionally ignored. Quota settings belong only to
 	// this plugin's SQLite database and are configured through the setup panel.
@@ -608,6 +637,7 @@ func configure(request []byte) error {
 			return err
 		}
 		runtime.engine = engine
+		runtime.requestLifecycle = requestLifecycle
 		// CPA supplies scheduler candidates per request; terminal CPA usage
 		// callbacks are the only source for Token and dollar accounting.
 		engine.LogOperational("info", "plugin_started", "codex-carpool 已启动", "", "")
@@ -619,6 +649,7 @@ func configure(request []byte) error {
 	if runtime.engine.IsClosing() {
 		return fmt.Errorf("codex-carpool is completing a safe shutdown; wait for the existing accounting drain")
 	}
+	runtime.requestLifecycle = requestLifecycle
 	// CLIProxyAPI can invoke plugin reconfiguration whenever its own YAML is
 	// saved or reloaded. This plugin deliberately has no YAML-owned runtime
 	// settings, so retaining the SQLite-backed engine is the only safe no-op.
@@ -626,16 +657,21 @@ func configure(request []byte) error {
 	return nil
 }
 
-func pluginRegistration() registration {
+func pluginRegistration(hostSchema uint32) registration {
+	requestLifecycle := hostSchema >= requestLifecycleSchema
+	schema := min(max(hostSchema, 1), requestLifecycleSchema)
 	return registration{
-		SchemaVersion: pluginabi.SchemaVersion,
+		SchemaVersion: schema,
 		Metadata: pluginapi.Metadata{
 			Name:             pluginDisplayName,
 			Version:          pluginVersion,
 			Author:           "CLIProxyAPI community",
 			GitHubRepository: pluginGitHubRepository,
 		},
-		Capabilities: registrationCapability{Scheduler: true, UsagePlugin: true, RequestInterceptor: true, ManagementAPI: true},
+		Capabilities: registrationCapability{
+			Scheduler: true, UsagePlugin: true, RequestInterceptor: true,
+			RequestLifecyclePlugin: requestLifecycle, ManagementAPI: true,
+		},
 	}
 }
 
@@ -652,7 +688,14 @@ func interceptRequestBeforeAuth(raw []byte) ([]byte, error) {
 	if model == "" {
 		model = strings.TrimSpace(request.Model)
 	}
-	captureID := engine.CaptureRequestContent(apiKeyFromHeaders(request.Headers), model, request.Headers.Get("Content-Type"), request.Body, nowUTC())
+	rawAPIKey, now := apiKeyFromHeaders(request.Headers), nowUTC()
+	captureID := engine.CaptureRequestContent(rawAPIKey, model, request.Headers.Get("Content-Type"), request.Body, now)
+	if requestLifecycleSupported() {
+		admission := engine.BeginRequest(rawAPIKey, request.RequestID, captureID, model, headerValue(request.Headers, "X-Real-IP"), now)
+		if admission.Code != "" {
+			return terminateRequest(admission, admissionLanguage(request.Headers))
+		}
+	}
 	if captureID == "" {
 		return okEnvelope(pluginapi.RequestInterceptResponse{})
 	}
@@ -661,29 +704,56 @@ func interceptRequestBeforeAuth(raw []byte) ([]byte, error) {
 	})
 }
 
+func terminateRequest(admission quota.Admission, language string) ([]byte, error) {
+	status := admissionStatusCode(admission.Code)
+	errorType := "server_error"
+	if status == http.StatusTooManyRequests {
+		errorType = "rate_limit_error"
+	}
+	body, err := json.Marshal(map[string]any{
+		"type": "error",
+		"error": map[string]string{
+			"type": errorType, "code": admission.Code,
+			"message": localizedAdmissionMessage(language, admission.Code, admission.Message),
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return okEnvelope(pluginapi.RequestInterceptResponse{
+		Terminate: true, StatusCode: status,
+		ResponseHeaders: http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
+		ResponseBody:    body,
+	})
+}
+
 func pickAuth(raw []byte) ([]byte, error) {
 	var request pluginapi.SchedulerPickRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, fmt.Errorf("decode scheduler request: %w", err)
 	}
-	language := schedulerLanguage(request)
+	language := admissionLanguage(request.Options.Headers)
 	engine := currentEngine()
 	if engine == nil {
 		return errorEnvelope("quota_unavailable", localizedAdmissionMessage(language, "quota_unavailable", "codex-carpool is not initialized")), nil
+	}
+	rawAPIKey := apiKeyFromHeaders(request.Options.Headers)
+	captureID := headerValue(request.Options.Headers, requestContextHeader)
+	// Nginx must overwrite this header and be the only reachable CPA ingress.
+	clientIP := headerValue(request.Options.Headers, "X-Real-IP")
+	now := nowUTC()
+	if !requestLifecycleSupported() {
+		// A policy saved on a newer host must not silently lose its limit after downgrade.
+		admission := engine.BeginRequest(rawAPIKey, "", captureID, request.Model, clientIP, now)
+		if admission.Code != "" {
+			return errorEnvelopeWithStatus(admission.Code, localizedAdmissionMessage(language, admission.Code, admission.Message), admissionStatusCode(admission.Code)), nil
+		}
 	}
 	candidates := make([]quota.SchedulerCandidate, 0, len(request.Candidates))
 	for _, candidate := range request.Candidates {
 		candidates = append(candidates, quota.SchedulerCandidate{AuthID: candidate.ID, Priority: candidate.Priority, Status: candidate.Status})
 	}
-	admission := engine.AdmitCapturedFromIP(
-		apiKeyFromHeaders(request.Options.Headers),
-		request.Model,
-		headerValue(request.Options.Headers, requestContextHeader),
-		// Nginx must overwrite this header and be the only reachable CPA ingress.
-		headerValue(request.Options.Headers, "X-Real-IP"),
-		nowUTC(),
-		candidates,
-	)
+	admission := engine.AdmitCapturedFromIP(rawAPIKey, request.Model, captureID, clientIP, now, candidates)
 	if admission.Bypass {
 		return okEnvelope(pluginapi.SchedulerPickResponse{Handled: false})
 	}
@@ -787,6 +857,9 @@ func handleManagement(raw []byte) ([]byte, error) {
 		}
 		if method == http.MethodPost && strings.TrimSpace(payload.APIKey) == "" {
 			return fail(http.StatusBadRequest, errors.New("api_key is required when creating a policy"))
+		}
+		if limit := payload.Policy.ConcurrencyLimit; limit != nil && *limit > 0 && !requestLifecycleSupported() {
+			return fail(http.StatusBadRequest, errors.New("CPA request lifecycle is required for a positive concurrency limit"))
 		}
 		policy, err := engine.UpsertPolicy(payload.Policy, payload.APIKey)
 		if err != nil {
@@ -1058,6 +1131,12 @@ func currentEngine() *quota.Engine {
 	return runtime.engine
 }
 
+func requestLifecycleSupported() bool {
+	runtime.mu.RLock()
+	defer runtime.mu.RUnlock()
+	return runtime.requestLifecycle
+}
+
 func apiKeyFromHeaders(headers map[string][]string) string {
 	for name, values := range headers {
 		if !strings.EqualFold(name, "authorization") {
@@ -1209,10 +1288,9 @@ func admissionStatusCode(code string) int {
 	switch code {
 	case "model_not_allowed", "key_disabled", "access_schedule_closed", "ip_not_allowed", "content_forbidden":
 		return http.StatusForbidden
-	case "quota_scheduler_candidates_required", "quota_unavailable", "quota_persistence_unavailable", "model_rate_not_configured":
+	case "quota_scheduler_candidates_required", "quota_unavailable", "quota_persistence_unavailable", "model_rate_not_configured", quota.ConcurrencyUnavailable:
 		// SQLite/accounting recovery is a temporary plugin outage, never a
-		// downstream Key quota exhaustion. Reserve 429 exclusively for a real
-		// configured dollar-budget exhaustion so callers retry it correctly.
+		// downstream Key limit. Budget and concurrency limits return 429.
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusTooManyRequests
